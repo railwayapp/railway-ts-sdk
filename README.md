@@ -579,7 +579,9 @@ socket that stays idle that long. Unset, other idle sockets close after 2 minute
 most recently idle one stays open until the server closes it or the sandbox is destroyed.
 On Node.js an idle socket does not keep the process running. Where it would (other runtimes,
 or a custom `webSocketImpl`), idle sockets close after 5 seconds unless `idleTimeoutMs` is
-set. Each open socket counts against the sandbox's connection limit.
+set. Each open socket counts against the sandbox's connection limit. On Node.js a socket
+that receives nothing, not even the server's pings, for 20 seconds counts as dropped: an idle
+one is replaced, and a durable exec running on it reattaches by its session name.
 
 With the pool, a server that supports it accepts the command while it routes to the
 sandbox and reports when the command starts. Until then, `kill()` or an abort cancels it

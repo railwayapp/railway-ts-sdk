@@ -21,7 +21,14 @@ export class ExecSocketPool {
   }
 
   async acquire(args: { jwt: string; legacy?: boolean; fresh?: boolean; signal?: AbortSignal }): Promise<ExecSocket> {
-    const idle = args.fresh ? undefined : [...this.#idle.keys()].at(-1);
+    let idle: ExecSocket | undefined;
+    for (const socket of args.fresh ? [] : [...this.#idle.keys()].reverse()) {
+      if (!socket.dead) {
+        idle = socket;
+        break;
+      }
+      socket.close();
+    }
     if (idle) {
       this.#busy(idle);
       idle.ref();

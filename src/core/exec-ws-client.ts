@@ -41,6 +41,10 @@ const MAX_CONNECTIONS_CLOSE_CODE = 4001;
 const LEGACY_REJECT_CLOSE_CODE = 1000;
 const UNSUPPORTED_CAPABILITIES = "Unsupported exec control capabilities";
 const WS_OPEN = 1;
+/** tcp-proxy pings every `/ws/exec` socket at this interval, idle or running an exec. */
+const PROXY_PING_INTERVAL_MS = 10_000;
+/** Two missed pings: the connection is gone without a FIN or RST. */
+const SILENT_SOCKET_DEAD_MS = 2 * PROXY_PING_INTERVAL_MS;
 
 const notRetryable = new WeakSet<object>();
 const reattachable = new WeakSet<object>();
@@ -97,6 +101,8 @@ export interface ExecWsHandlers {
   onDurableSession?(id: string): void;
   /** The proxy retired a reused socket before reading init_exec, so nothing ran. */
   onNotStarted?(error: RetiredBeforeStartError): void;
+  /** The started exec's socket went silent and was dropped; resending init_exec reattaches. */
+  onDropped?(error: UnconfirmedStartError): void;
 }
 
 export type RetiredBeforeStartError = ExecNotStartedError & { readonly tokenExpired: boolean };
@@ -137,6 +143,8 @@ export interface ExecInit {
 /** A negotiated `/ws/exec` socket that runs one exec at a time. */
 export interface ExecSocket {
   readonly closed: boolean;
+  /** Nothing, not even a ping, arrived for `SILENT_SOCKET_DEAD_MS`. Always false where pings are hidden. */
+  readonly dead: boolean;
   /** Whether `unref()` stops the socket keeping the process alive. */
   readonly canUnref: boolean;
   ref(): void;
@@ -213,11 +221,34 @@ export function openExecSocket(args: {
     const handshake = watchHandshake(protocol, "exec");
     socket.binaryType = "arraybuffer";
 
+    let silenced = false;
+    let watchdog: ReturnType<typeof setTimeout> | undefined;
+    const dead = () =>
+      socket.lastReceivedAt !== undefined && Date.now() - socket.lastReceivedAt >= SILENT_SOCKET_DEAD_MS;
+    const watch = () => {
+      clearTimeout(watchdog);
+      if (closed || !current || socket.lastReceivedAt === undefined) return;
+      const wait = socket.lastReceivedAt + SILENT_SOCKET_DEAD_MS - Date.now();
+      if (wait <= 0) {
+        closeSocket();
+        return;
+      }
+      watchdog = setTimeout(watch, wait);
+      (watchdog as { unref?: () => void }).unref?.();
+    };
+
     let closeNotified = false;
     const closeSocket = () => {
       if (!closed) {
         closed = true;
-        socket.close(1000, "");
+        clearTimeout(watchdog);
+        // A dead peer never answers the close handshake.
+        if (dead() && socket.terminate) {
+          silenced = true;
+          socket.terminate();
+        } else {
+          socket.close(1000, "");
+        }
       }
       // The close event still reaches a running exec's onClose (detach settles there).
       current?.wakeCreditWaiters();
@@ -228,7 +259,10 @@ export function openExecSocket(args: {
     };
     const endExec = (exec: ExecState) => {
       exec.ended = true;
-      if (current === exec) current = undefined;
+      if (current === exec) {
+        current = undefined;
+        clearTimeout(watchdog);
+      }
       exec.wakeCreditWaiters();
       exec.releaseStart();
     };
@@ -261,6 +295,7 @@ export function openExecSocket(args: {
 
     const execSocket: ExecSocket = {
       get closed() { return closed; },
+      get dead() { return dead(); },
       canUnref: typeof socket.unref === "function",
       ref: () => socket.ref?.(),
       unref: () => socket.unref?.(),
@@ -303,6 +338,7 @@ export function openExecSocket(args: {
             closeSocket();
           });
         }
+        watch();
         return execConnection(exec);
       },
     };
@@ -535,16 +571,21 @@ export function openExecSocket(args: {
         const ambiguous = TRANSIENT_CLOSE_CODES.has(event.code);
         if (!exec.committed && ambiguous && exec.reattachable) {
           const detail = `code ${event.code}${event.reason ? `: ${event.reason}` : ""}`;
-          const error = Object.assign(new RailwayConnectionError({
-            message: `tcp-proxy exec session closed before the command was confirmed started (${detail}).`,
-            closeCode: event.code,
-          }), { closeReason: event.reason });
-          reattachable.add(error);
-          exec.failStart(error);
+          exec.failStart(reattachError(
+            `tcp-proxy exec session closed before the command was confirmed started (${detail}).`,
+            event,
+          ));
           endExec(exec);
         } else if (!exec.committed && !ambiguous) {
           exec.failStart(closedBeforeStart(event.code, event.reason, true));
           endExec(exec);
+        } else if (silenced && exec.reattachable && !exec.inputSent && exec.handlers.onDropped) {
+          endExec(exec);
+          const reason = `nothing received for ${SILENT_SOCKET_DEAD_MS}ms`;
+          exec.handlers.onDropped(reattachError(
+            `tcp-proxy exec socket dropped (${reason}).`,
+            { code: event.code, reason },
+          ));
         } else {
           endExec(exec);
           exec.handlers.onClose({ code: event.code, reason: event.reason });
@@ -638,6 +679,15 @@ class ExecState {
       abort.addEventListener("abort", onWaitAbort, { once: true });
     });
   }
+}
+
+function reattachError(message: string, event: { code: number; reason: string }): UnconfirmedStartError {
+  const error = Object.assign(
+    new RailwayConnectionError({ message, closeCode: event.code }),
+    { closeReason: event.reason },
+  );
+  reattachable.add(error);
+  return error;
 }
 
 function initFrameData(init: ExecInit) {

@@ -50,6 +50,7 @@ class NodeWebSocket implements RailwayWsSocket {
   onmessage: ((event: { data: unknown }) => void) | null = null;
   onclose: ((event: { code: number; reason: string }) => void) | null = null;
   onerror: ((event: unknown) => void) | null = null;
+  lastReceivedAt?: number;
 
   readonly #builtins: Builtins;
   readonly #request: import("node:http").ClientRequest;
@@ -135,6 +136,11 @@ class NodeWebSocket implements RailwayWsSocket {
     this.#closeTimer.unref();
   }
 
+  terminate(): void {
+    if (this.readyState === CONNECTING) this.close();
+    else this.#socket?.destroy();
+  }
+
   #open(socket: Socket, head: Buffer): void {
     this.#socket = socket;
     socket.setNoDelay(true);
@@ -143,6 +149,7 @@ class NodeWebSocket implements RailwayWsSocket {
     socket.on("error", () => {});
     socket.on("close", () => this.#closed());
     this.readyState = OPEN;
+    this.lastReceivedAt = Date.now();
     this.onopen?.();
     if (head.length > 0) this.#receive(head);
   }
@@ -169,6 +176,7 @@ class NodeWebSocket implements RailwayWsSocket {
       const frame = parseFrame(this.#buffer);
       if (!frame) return;
       this.#buffer = this.#buffer.subarray(frame.size);
+      this.lastReceivedAt = Date.now();
       if (!frame.valid || !this.#frame(frame.fin, frame.opcode, frame.payload)) {
         this.#socket?.destroy();
         return;
