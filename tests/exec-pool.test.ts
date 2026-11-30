@@ -435,7 +435,7 @@ describe("exec socket pool", () => {
     await second;
   });
 
-  it("keeps an idle socket whose token outlives the caller's and closes one that does not", async () => {
+  it("reuses an idle socket whatever its token's expiry relative to the caller's", async () => {
     const ws = createExecWsMock({ reusePeer: true });
     const config = normalizeRailwayClientConfig({ ...auth, fetch: createFetchMock([]).fetch, webSocketImpl: ws.webSocketImpl });
     const pool = new ExecSocketPool(config, {});
@@ -457,8 +457,9 @@ describe("exec socket pool", () => {
     expect(ws.sockets).toHaveLength(1);
     await runToIdle(reused);
 
-    await expect(pool.acquire({ jwt: jwt("c", 900) })).resolves.not.toBe(newer);
-    expect(newer.closed).toBe(true);
+    await expect(pool.acquire({ jwt: jwt("c", 900) })).resolves.toBe(newer);
+    expect(newer.closed).toBe(false);
+    expect(ws.sockets).toHaveLength(1);
   });
 
   it("closes every idle socket, the most recent too, after the configured idle time", async () => {
@@ -548,6 +549,129 @@ describe("exec socket pool", () => {
   it("rejects an invalid idle timeout", async () => {
     await expect(normalize({ idleTimeoutMs: 0 })).rejects.toThrow(TypeError);
     await expect(normalize({ idleTimeoutMs: -1 })).rejects.toThrow(TypeError);
+  });
+});
+
+describe("exec socket pool with silent sockets", () => {
+  const fakeClock = () => vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+  const fresh = (ws: ReturnType<typeof createExecWsMock>, index: number) =>
+    vi.waitFor(() => ws.sockets[index] ?? Promise.reject(new Error("no fresh socket")));
+
+  it("opens a fresh socket instead of reusing an idle one that has received nothing for 20s", async () => {
+    const { sandbox, ws } = await pooledSandbox([shellToken("a")], {}, { reusePeer: true, liveness: true });
+    fakeClock();
+    const first = sandbox.exec("echo one");
+    const a = await ws.nextSocket();
+    await runOn(a, 1, "one\n");
+    await first;
+    await vi.advanceTimersByTimeAsync(10_000);
+    a.serverPing();
+    a.blackhole();
+    await vi.advanceTimersByTimeAsync(20_000);
+
+    const second = sandbox.exec("echo two", { timeoutSec: 5 });
+    await vi.waitFor(() => expect(ws.sockets.flatMap(inits)).toHaveLength(2));
+    if (ws.sockets[1]) await runOn(ws.sockets[1], 1, "two\n");
+    await vi.advanceTimersByTimeAsync(15_000);
+    await expect(second).resolves.toMatchObject({ exitCode: 0, stdout: "two\n", timedOut: false });
+    expect(inits(a)).toHaveLength(1);
+    expect(a.readyState).toBe(3);
+  });
+
+  it("reuses an idle socket that keeps receiving pings", async () => {
+    const { sandbox, ws } = await pooledSandbox([shellToken("a")], {}, { reusePeer: true, liveness: true });
+    fakeClock();
+    const first = sandbox.exec("echo one");
+    const a = await ws.nextSocket();
+    await runOn(a, 1, "one\n");
+    await first;
+    for (let i = 0; i < 6; i++) {
+      await vi.advanceTimersByTimeAsync(10_000);
+      a.serverPing();
+    }
+
+    const second = sandbox.exec("echo two");
+    await runOn(a, 2, "two\n");
+    await expect(second).resolves.toMatchObject({ exitCode: 0, stdout: "two\n" });
+    expect(ws.sockets).toHaveLength(1);
+  });
+
+  it("reattaches on a fresh socket when the socket goes silent mid-exec, without repeating output", async () => {
+    const { sandbox, ws } = await pooledSandbox([shellToken("a")], {}, { reusePeer: true, pipelinePeer: true, liveness: true });
+    fakeClock();
+    const chunks: string[] = [];
+    const exec = sandbox.exec("build", { onStdout: chunk => chunks.push(chunk) });
+    const a = await ws.nextSocket();
+    await vi.waitFor(() => expect(inits(a)).toHaveLength(1));
+    a.serverStdout("first\n");
+    await vi.advanceTimersByTimeAsync(10_000);
+    a.serverPing();
+    a.blackhole();
+    await vi.advanceTimersByTimeAsync(19_999);
+    expect(ws.sockets).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1);
+
+    const b = await fresh(ws, 1);
+    await vi.waitFor(() => expect(inits(b)).toHaveLength(1));
+    expect(inits(b)[0]).toEqual(inits(a)[0]);
+    b.serverStdout("fi");
+    b.serverStdout("rst\nsecond\n");
+    b.serverExit(0);
+    await expect(exec).resolves.toMatchObject({ exitCode: 0, stdout: "first\nsecond\n", timedOut: false });
+    expect(chunks.join("")).toBe("first\nsecond\n");
+    expect(a.readyState).toBe(3);
+  });
+
+  it("keeps a running exec on a socket that keeps receiving pings", async () => {
+    const { sandbox, ws } = await pooledSandbox([shellToken("a")], {}, { reusePeer: true, pipelinePeer: true, liveness: true });
+    fakeClock();
+    const exec = sandbox.exec("sleep 60");
+    const a = await ws.nextSocket();
+    await vi.waitFor(() => expect(inits(a)).toHaveLength(1));
+    for (let i = 0; i < 6; i++) {
+      await vi.advanceTimersByTimeAsync(10_000);
+      a.serverPing();
+    }
+    expect(ws.sockets).toHaveLength(1);
+    a.serverExit(0);
+    await expect(exec).resolves.toMatchObject({ exitCode: 0 });
+  });
+
+  it("rejects with ExecInterruptedError when the reattach after a silent socket also drops", async () => {
+    const { sandbox, ws } = await pooledSandbox([shellToken("a")], {}, { reusePeer: true, pipelinePeer: true, manualStart: true, liveness: true });
+    fakeClock();
+    const exec = sandbox.exec("build");
+    const a = await ws.nextSocket();
+    await vi.waitFor(() => expect(inits(a)).toHaveLength(1));
+    a.serverStarted();
+    a.serverStdout("first\n");
+    a.blackhole();
+    await vi.advanceTimersByTimeAsync(20_000);
+
+    const b = await fresh(ws, 1);
+    await vi.waitFor(() => expect(inits(b)).toHaveLength(1));
+    b.serverClose(1006);
+    const error = (await exec.catch(e => e)) as ExecInterruptedError;
+    expect(error).toBeInstanceOf(ExecInterruptedError);
+    expect(error.stdout).toBe("first\n");
+    expect(error.message).toContain("code 1006: nothing received for 20000ms");
+  });
+
+  it.each<[string, { ephemeral?: boolean; stdin?: boolean }]>([
+    ["an ephemeral exec", { ephemeral: true }],
+    ["an exec that wrote stdin", { stdin: true }],
+  ])("rejects %s whose socket goes silent with ExecInterruptedError instead of hanging", async (_name, options) => {
+    const { sandbox, ws } = await pooledSandbox([shellToken("a")], {}, { reusePeer: true, pipelinePeer: true, liveness: true });
+    fakeClock();
+    const exec = sandbox.exec("cat", options);
+    const outcome = exec.then(() => "resolved", (e: unknown) => e);
+    const a = await ws.nextSocket();
+    await vi.waitFor(() => expect(inits(a)).toHaveLength(1));
+    if (options.stdin) await exec.stdin.write("data");
+    a.blackhole();
+    await vi.advanceTimersByTimeAsync(20_000);
+    await expect(Promise.race([outcome, new Promise(resolve => setImmediate(resolve, "pending"))])).resolves.toBeInstanceOf(ExecInterruptedError);
+    expect(ws.sockets).toHaveLength(1);
   });
 });
 

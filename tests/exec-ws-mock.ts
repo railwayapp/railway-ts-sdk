@@ -37,6 +37,10 @@ export interface MockExecSocket {
   serverStarted(): void;
   serverFrame(frame: unknown): void;
   serverClose(code: number, reason?: string): void;
+  /** A WebSocket ping: counts as a received frame, invisible to the client's handlers. */
+  serverPing(): void;
+  /** Stop passing traffic either way without closing, like a NAT drop. */
+  blackhole(): void;
 }
 
 export function createExecWsMock(options: {
@@ -53,6 +57,8 @@ export function createExecWsMock(options: {
   manualStart?: boolean;
   /** Without ref/unref, like a runtime that cannot stop a socket keeping the process alive. */
   noUnref?: boolean;
+  /** Report `lastReceivedAt` and support `terminate()`, like the SDK's Node.js client. */
+  liveness?: boolean;
   onSend?: (frame: { type: string }) => void;
 } = {}): ExecWsMock {
   const sockets: Socket[] = [];
@@ -75,8 +81,10 @@ export function createExecWsMock(options: {
     readyState = 0;
     bufferedAmount = 0;
     refed = true;
+    lastReceivedAt: number | undefined;
     private pipelined = false;
     private awaitingStart = false;
+    private blackholed = false;
 
     constructor(url: string, protocols?: string | string[]) {
       this.url = url;
@@ -84,12 +92,14 @@ export function createExecWsMock(options: {
         typeof protocols === "string" ? [protocols] : (protocols ?? []).slice();
       sockets.push(this);
       if (options.noUnref) Object.assign(this, { ref: undefined, unref: undefined });
+      if (!options.liveness) Object.assign(this, { terminate: undefined });
       if (!options.manualOpen) queueMicrotask(() => this.serverOpen());
     }
 
     serverOpen(): void {
       if (this.readyState === Socket.CLOSED) return;
       this.readyState = Socket.OPEN;
+      if (options.liveness) this.lastReceivedAt = Date.now();
       this.onopen?.();
       const pending = waiters;
       waiters = [];
@@ -102,6 +112,7 @@ export function createExecWsMock(options: {
         const frame = JSON.parse(data);
         this.sentText.push(frame);
         options.onSend?.(frame);
+        if (this.blackholed) return;
         if (frame.type === "exec_hello" && options.legacyPeer) {
           this.serverClose(1000, "session ended");
           return;
@@ -140,6 +151,7 @@ export function createExecWsMock(options: {
       }
       // 0x02 == stdin frame; record the payload after the frame byte.
       this.sentStdin.push(bytes.subarray(1));
+      if (this.blackholed) return;
       if (!options.manualCredits) this.serverFrame({ type: "stdin_credit", data: { chunks: 1 } });
     }
 
@@ -154,7 +166,22 @@ export function createExecWsMock(options: {
     close(code = 1000, reason = ""): void {
       if (this.readyState === Socket.CLOSED) return;
       this.readyState = Socket.CLOSED;
-      queueMicrotask(() => this.onclose?.({ code, reason }));
+      // A blackholed peer never answers the close handshake.
+      if (!this.blackholed) queueMicrotask(() => this.onclose?.({ code, reason }));
+    }
+
+    terminate(): void {
+      if (this.readyState === Socket.CLOSED) return;
+      this.readyState = Socket.CLOSED;
+      queueMicrotask(() => this.onclose?.({ code: 1006, reason: "" }));
+    }
+
+    serverPing(): void {
+      if (this.readyState === Socket.OPEN && !this.blackholed && options.liveness) this.lastReceivedAt = Date.now();
+    }
+
+    blackhole(): void {
+      this.blackholed = true;
     }
 
     serverStdout(data: string | Uint8Array): void {
@@ -190,7 +217,7 @@ export function createExecWsMock(options: {
     }
 
     serverClose(code: number, reason = ""): void {
-      if (this.readyState === Socket.CLOSED) return;
+      if (this.readyState === Socket.CLOSED || this.blackholed) return;
       this.readyState = Socket.CLOSED;
       queueMicrotask(() => this.onclose?.({ code, reason }));
     }
@@ -204,8 +231,11 @@ export function createExecWsMock(options: {
     }
 
     private deliver(data: unknown): void {
+      if (this.blackholed) return;
       queueMicrotask(() => {
-        if (this.readyState === Socket.OPEN) this.onmessage?.({ data });
+        if (this.readyState !== Socket.OPEN) return;
+        if (options.liveness) this.lastReceivedAt = Date.now();
+        this.onmessage?.({ data });
       });
     }
   }

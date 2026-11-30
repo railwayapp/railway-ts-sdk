@@ -21,11 +21,14 @@ export class ExecSocketPool {
   }
 
   async acquire(args: { jwt: string; legacy?: boolean; fresh?: boolean; signal?: AbortSignal }): Promise<ExecSocket> {
-    // A socket on a token that expires sooner would soon be refused at init_exec.
-    for (const socket of [...this.#idle.keys()]) {
-      if (socket.jwt !== args.jwt && !(tokenExpiry(socket.jwt) >= tokenExpiry(args.jwt))) socket.close();
+    let idle: ExecSocket | undefined;
+    for (const socket of args.fresh ? [] : [...this.#idle.keys()].reverse()) {
+      if (!socket.dead) {
+        idle = socket;
+        break;
+      }
+      socket.close();
     }
-    const idle = args.fresh ? undefined : [...this.#idle.keys()].at(-1);
     if (idle) {
       this.#busy(idle);
       idle.ref();
@@ -86,16 +89,5 @@ export class ExecSocketPool {
         this.#idle.set(socket, next);
       }
     }
-  }
-}
-
-/** The JWT's `exp`, or NaN when it cannot be read. */
-function tokenExpiry(jwt: string): number {
-  try {
-    const payload = jwt.split(".")[1]!.replaceAll("-", "+").replaceAll("_", "/");
-    const { exp } = JSON.parse(atob(payload)) as { exp?: unknown };
-    return typeof exp === "number" ? exp : Number.NaN;
-  } catch {
-    return Number.NaN;
   }
 }

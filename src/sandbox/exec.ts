@@ -381,6 +381,14 @@ async function runExec(
   let rejectRedial: ((error: unknown) => void) | undefined;
   const stdoutDecoder = decoder();
   const stderrDecoder = decoder();
+  const delivered = { stdout: 0, stderr: 0 };
+  const replayed = { stdout: 0, stderr: 0 };
+  const unseen = (stream: "stdout" | "stderr", bytes: Uint8Array) => {
+    const skip = Math.min(replayed[stream], bytes.length);
+    replayed[stream] -= skip;
+    delivered[stream] += bytes.length - skip;
+    return bytes.subarray(skip);
+  };
 
   let resolveResult!: (value: ExecResult) => void;
   let rejectResult!: (reason: unknown) => void;
@@ -508,7 +516,7 @@ async function runExec(
   let redialed = false;
   let connected = false;
   // Stdin waits on control.ready while the exec moves to a fresh socket.
-  const redial = (error: RetiredBeforeStartError) => {
+  const redial = (error: RetiredBeforeStartError | UnconfirmedStartError) => {
     if (settled) return;
     if (control.detached || control.terminating) {
       settle({ error: failure?.reason ?? error });
@@ -522,9 +530,12 @@ async function runExec(
       rejectRedial = reject;
     });
     control.ready.catch(() => {});
-    context.config.log(`exec: ${error.message} Redialling in sandbox=${context.sandboxId}`);
+    const dropped = shouldReattach(error);
+    // Reattach replays the retained log from its start.
+    if (dropped && !execInit.resumeFromLastRead) Object.assign(replayed, delivered);
+    context.config.log(`exec: ${error.message} ${dropped ? "Reattaching" : "Redialling"} in sandbox=${context.sandboxId}`);
     void (async () => {
-      if (error.tokenExpired) context.shellTokens.evict(context.sandboxId, "shell", jwt);
+      if ("tokenExpired" in error && error.tokenExpired) context.shellTokens.evict(context.sandboxId, "shell", jwt);
       jwt = await shellToken();
       const socket = await context.execSockets!.acquire({
         jwt,
@@ -547,11 +558,22 @@ async function runExec(
       control.connection = next;
       if (control.pendingSignal) signalRemote(control.pendingSignal);
       if (control.stdinEnded) next.closeStdin();
-    })().catch(err => settle({ error: outcomeUnknown(err) }));
+    })().catch(err => settle({
+      error: dropped
+        ? new ExecInterruptedError({
+          ...(error.closeCode !== undefined ? { closeCode: error.closeCode } : {}),
+          reason: error.closeReason,
+          stdout: stdout.finish(),
+          stderr: stderr.finish(),
+          cause: err,
+        })
+        : outcomeUnknown(err),
+    }));
   };
 
   const handlers: ExecWsHandlers = {
     onNotStarted: redial,
+    onDropped: redial,
     onError: error => settle({
       error: new ExecInterruptedError({
         reason: error.message,
@@ -562,13 +584,15 @@ async function runExec(
     }),
     onStdinError: error => terminate({ reason: error }),
     onDurableSession: name => resolveSessionNameOnce(name),
-    onStdout: bytes => {
-      if (settled) return;
+    onStdout: received => {
+      const bytes = unseen("stdout", received);
+      if (settled || bytes.length === 0) return;
       stdout.append(bytes);
       emit(options.onStdout, stdoutDecoder.decode(bytes, { stream: true }));
     },
-    onStderr: bytes => {
-      if (settled) return;
+    onStderr: received => {
+      const bytes = unseen("stderr", received);
+      if (settled || bytes.length === 0) return;
       stderr.append(bytes);
       emit(options.onStderr, stderrDecoder.decode(bytes, { stream: true }));
     },

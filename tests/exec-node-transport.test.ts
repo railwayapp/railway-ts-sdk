@@ -4,6 +4,8 @@ import { fileURLToPath } from "node:url";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { nodeWebSocket } from "../src/core/node-websocket.js";
+import type { RailwayWsSocket } from "../src/core/ws-socket.js";
 import { RailwayRateLimitError, Sandbox } from "../src/index.js";
 import { clearRailwayEnv, createFetchMock, sandboxInfo } from "./test-helpers.js";
 import { startExecWsServer, type ExecWsServer } from "./exec-ws-server.js";
@@ -19,6 +21,7 @@ const shellToken = () => {
 let server: ExecWsServer | undefined;
 beforeEach(clearRailwayEnv);
 afterEach(async () => {
+  vi.useRealTimers();
   vi.unstubAllEnvs();
   await server?.close();
   server = undefined;
@@ -109,5 +112,37 @@ describe("exec socket pool on Node.js sockets", () => {
     const error = (await sandbox.exec("echo hi").catch(e => e)) as RailwayRateLimitError;
     expect(error).toBeInstanceOf(RailwayRateLimitError);
     expect(error.retryAfterMs).toBe(15_000);
+  });
+
+  it("counts a ping as received traffic and drops a silent connection without a close handshake", async () => {
+    server = await startExecWsServer();
+    const WS = nodeWebSocket()!;
+    const socket = new WS(server.endpoint, ["railway-shell"]) as unknown as RailwayWsSocket;
+    await new Promise<void>(resolve => (socket.onopen = resolve));
+    const opened = socket.lastReceivedAt!;
+    expect(opened).toBeTypeOf("number");
+    await new Promise(resolve => setTimeout(resolve, 5));
+    server.ping();
+    await vi.waitFor(() => expect(socket.lastReceivedAt).toBeGreaterThan(opened));
+
+    server.freeze();
+    const closed = new Promise(resolve => (socket.onclose = resolve));
+    socket.terminate!();
+    await expect(closed).resolves.toEqual({ code: 1006, reason: "" });
+  });
+
+  it("reattaches on a fresh socket when the server stops passing traffic mid-exec", async () => {
+    server = await startExecWsServer({ exitDelaysMs: [60_000] });
+    const mock = createFetchMock([{ data: { sandboxCreate: sandboxInfo() } }, shellToken()]);
+    const sandbox = await Sandbox.create({ ...auth, fetch: mock.fetch, tcpProxyWsEndpoint: server.endpoint });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    const exec = sandbox.exec("sleep");
+    await vi.waitFor(() => expect(server!.inits()).toBe(1));
+    server.freeze();
+    await vi.advanceTimersByTimeAsync(20_000);
+
+    await vi.waitFor(() => expect(server!.connections()).toBe(2));
+    await expect(exec).resolves.toMatchObject({ exitCode: 0, stdout: "ran 1\n", timedOut: false });
+    expect(server.inits()).toBe(1);
   });
 });

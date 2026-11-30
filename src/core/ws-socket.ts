@@ -17,4 +17,8 @@ export interface RailwayWsSocket {
   /** Present when the transport can stop its socket keeping the process alive. */
   ref?(): void;
   unref?(): void;
+  /** `Date.now()` when the last frame of any kind arrived, pings included; set only where pings are visible. */
+  lastReceivedAt?: number;
+  /** Drop the connection without the close handshake. */
+  terminate?(): void;
 }
