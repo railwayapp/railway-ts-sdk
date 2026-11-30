@@ -136,7 +136,6 @@ export interface ExecInit {
 
 /** A negotiated `/ws/exec` socket that runs one exec at a time. */
 export interface ExecSocket {
-  readonly jwt: string;
   readonly closed: boolean;
   /** Whether `unref()` stops the socket keeping the process alive. */
   readonly canUnref: boolean;
@@ -261,7 +260,6 @@ export function openExecSocket(args: {
     };
 
     const execSocket: ExecSocket = {
-      jwt,
       get closed() { return closed; },
       canUnref: typeof socket.unref === "function",
       ref: () => socket.ref?.(),

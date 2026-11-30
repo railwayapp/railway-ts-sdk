@@ -435,7 +435,7 @@ describe("exec socket pool", () => {
     await second;
   });
 
-  it("keeps an idle socket whose token outlives the caller's and closes one that does not", async () => {
+  it("reuses an idle socket whatever its token's expiry relative to the caller's", async () => {
     const ws = createExecWsMock({ reusePeer: true });
     const config = normalizeRailwayClientConfig({ ...auth, fetch: createFetchMock([]).fetch, webSocketImpl: ws.webSocketImpl });
     const pool = new ExecSocketPool(config, {});
@@ -457,8 +457,9 @@ describe("exec socket pool", () => {
     expect(ws.sockets).toHaveLength(1);
     await runToIdle(reused);
 
-    await expect(pool.acquire({ jwt: jwt("c", 900) })).resolves.not.toBe(newer);
-    expect(newer.closed).toBe(true);
+    await expect(pool.acquire({ jwt: jwt("c", 900) })).resolves.toBe(newer);
+    expect(newer.closed).toBe(false);
+    expect(ws.sockets).toHaveLength(1);
   });
 
   it("closes every idle socket, the most recent too, after the configured idle time", async () => {
