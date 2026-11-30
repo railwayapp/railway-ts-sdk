@@ -512,6 +512,7 @@ function normalizeVolumeMounts(volumeMounts: ServiceConfigInput["volumeMounts"])
       attachments[value.name] = {
         volume: value.address,
         mountPath: key,
+        ...(value.backupSchedules ? { backupSchedules: value.backupSchedules } : {}),
         ...(value.config ? { volumeConfig: value.config } : {}),
       };
       continue;
