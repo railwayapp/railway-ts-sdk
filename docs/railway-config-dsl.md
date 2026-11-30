@@ -389,6 +389,16 @@ service("tcp", {
 });
 ```
 
+To remove a public TCP proxy, set its port to `null` in the networking map:
+
+```ts
+const database = mysql("mysql");
+database.networking = { tcpProxies: { "3306": null } };
+```
+
+Railway preserves unlisted ports. To remove every proxy, list each port with a
+`null` value.
+
 ### Tracing
 
 Tracing is set per service and per environment.

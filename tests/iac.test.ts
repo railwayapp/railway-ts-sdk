@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, expectTypeOf, it } from "vitest";
 
 import {
   FUNCTION_SOURCE_MAX_BYTES,
@@ -17,6 +17,7 @@ import {
   group,
   image,
   indexGraph,
+  mysql,
   postgres,
   preserve,
   project,
@@ -27,6 +28,7 @@ import {
   validateGraph,
   volume,
   type RailwayGraph,
+  type ServiceNetworking,
 } from "../src/iac/index.js";
 
 // The `railway/iac` module is a thin authoring layer: it builds the plain
@@ -34,6 +36,19 @@ import {
 // runs the file with node and reads the default export). Plan/apply/diff
 // live in the CLI, not here.
 describe("Railway IaC authoring", () => {
+  it("allows removing a TCP proxy by port", () => {
+    expectTypeOf<null>().not.toMatchTypeOf<ServiceNetworking["tcpProxies"]>();
+
+    const database = mysql("mysql");
+    expect(database.networking).toBeUndefined();
+    database.networking = { tcpProxies: { "3306": null } };
+
+    const definition = project("app", { resources: [database] });
+    expect(definition.resources).toMatchObject([
+      { networking: { tcpProxies: { "3306": null } } },
+    ]);
+  });
+
   it("keeps an explicit null build command so the CLI can clear it", () => {
     expect(service("web", { build: { buildCommand: null } }).build).toEqual({ buildCommand: null });
     expect(service("web", { build: "" }).build).toEqual({ buildCommand: null });
