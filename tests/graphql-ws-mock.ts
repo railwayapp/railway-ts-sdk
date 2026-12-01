@@ -11,7 +11,7 @@ export interface MockGraphQLSocket {
   protocols: string[];
   sent: { type: string; id?: string; payload?: unknown }[];
   closed: boolean;
-  serverNext(): void;
+  serverNext(id?: string): void;
 }
 
 export function createGraphQLWsMock(): GraphQLWsMock {
@@ -47,11 +47,11 @@ export function createGraphQLWsMock(): GraphQLWsMock {
       this.closed = true;
     }
 
-    serverNext(): void {
+    serverNext(id = "invalidation_1"): void {
       this.#server({
         id: "1",
         type: "next",
-        payload: { data: { sandboxInvalidation: { id: "invalidation_1" } } },
+        payload: { data: { sandboxInvalidation: { id } } },
       });
     }
 
