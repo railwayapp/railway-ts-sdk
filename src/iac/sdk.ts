@@ -323,8 +323,17 @@ function functionStartCommand(code: string): string {
   return `${FUNCTION_START_COMMAND_PREFIX}${Buffer.from(code, "utf8").toString("base64")}`;
 }
 
+export interface DatabaseVolumeConfig {
+  sizeMB?: number;
+  region?: string;
+  alerts?: VolumeConfig["alerts"];
+  allowOnlineResize?: boolean;
+}
+
 export interface DatabaseConfig {
   region?: string;
+  /** Data volume owned by the database helper. Do not also declare volume() or volumeAttachments. */
+  volume?: DatabaseVolumeConfig;
 }
 
 export function postgres(name: string, config: DatabaseConfig = {}): ReferencableDatabaseNode<"postgres"> {
@@ -351,7 +360,7 @@ export function mongo(name: string, config: DatabaseConfig = {}): ReferencableDa
 export function database<E extends DatabaseNode["engine"]>(
   name: string,
   engine: E,
-  options: { image: string; output?: string; defaultMountPath?: string; region?: string },
+  options: { image: string; output?: string; defaultMountPath?: string; region?: string; volume?: DatabaseVolumeConfig },
 ): ReferencableDatabaseNode<E> {
   const output = options.output ?? "DATABASE_URL";
   const node = {
@@ -365,6 +374,7 @@ export function database<E extends DatabaseNode["engine"]>(
     defaultMountPath: options.defaultMountPath,
     source: image(options.image),
     ...(options.region ? { deploy: { multiRegionConfig: { [options.region]: { numReplicas: 1 } } } } : {}),
+    ...(options.volume ? { volume: options.volume } : {}),
   } as DatabaseNode;
   return withVariableRefs(node) as ReferencableDatabaseNode<E>;
 }
