@@ -4,7 +4,10 @@ import {
   type NormalizedRailwayClientConfig,
   type RailwayClientConfig,
 } from "../core/config.js";
-import { requestGraphQL } from "../core/graphql-client.js";
+import type { TypedDocumentNode } from "@graphql-typed-document-node/core";
+import { Kind, parse, print, type SelectionSetNode } from "graphql";
+
+import { requestGraphQL, requestGraphQLFields } from "../core/graphql-client.js";
 import {
   RailwaySandboxCreateDocument,
   RailwaySandboxExecDocument,
@@ -12,7 +15,6 @@ import {
   RailwaySandboxDestroyDocument,
   RailwaySandboxHeartbeatDocument,
   RailwaySandboxDocument,
-  RailwayActiveSandboxesDocument,
   RailwaySandboxesDocument,
   RailwaySandboxCheckpointCreateDocument,
   RailwaySandboxCheckpointDeleteDocument,
@@ -39,8 +41,6 @@ import {
   type RailwaySandboxExecMutationVariables,
   type RailwaySandboxSessionsQuery,
   type RailwaySandboxSessionsQueryVariables,
-  type RailwayActiveSandboxesQuery,
-  type RailwayActiveSandboxesQueryVariables,
   type RailwaySandboxesQuery,
   type RailwaySandboxesQueryVariables,
   type RailwaySandboxQuery,
@@ -416,35 +416,32 @@ export class SandboxEngine {
     );
   }
 
-  /** One `get` for a lone waiter, else the newest active sandboxes; `get` covers any that left the active list. */
-  async #refreshSandboxes(ids: string[]): Promise<Map<string, SandboxInfo | null>> {
+  /** One `get` for a lone waiter, else lookups by id, batched as many per request as backboard admits. */
+  async #refreshSandboxes(ids: string[]): Promise<Map<string, SandboxInfo | null | Error>> {
     if (ids.length === 1) {
       return new Map([[ids[0]!, await this.get(ids[0]!)]]);
     }
-    const wanted = new Set(ids);
-    const found = new Map<string, SandboxInfo | null>();
-    let after: string | undefined;
-    do {
-      const variables: RailwayActiveSandboxesQueryVariables = {
-        environmentId: this.#config.environmentId,
-        first: ids.length,
-      };
-      if (after !== undefined) variables.after = after;
-      const { sandboxes } = await requestGraphQL<
-        RailwayActiveSandboxesQuery,
-        RailwayActiveSandboxesQueryVariables
-      >(this.#config, RailwayActiveSandboxesDocument, variables);
-      for (const { node } of sandboxes.edges) {
-        if (wanted.has(node.id)) found.set(node.id, node);
-      }
-      after = sandboxes.pageInfo.hasNextPage
-        ? (sandboxes.pageInfo.endCursor ?? undefined)
-        : undefined;
-    } while (after !== undefined && found.size < wanted.size);
-    for (const id of ids) {
-      if (!found.has(id)) found.set(id, await this.get(id));
+    const chunks: string[][] = [];
+    for (let i = 0; i < ids.length; i += SANDBOXES_PER_REQUEST) {
+      chunks.push(ids.slice(i, i + SANDBOXES_PER_REQUEST));
     }
-    return found;
+    const results = await Promise.all(chunks.map(chunk => this.#lookUp(chunk)));
+    return new Map(results.flatMap(result => [...result]));
+  }
+
+  async #lookUp(ids: string[]): Promise<Map<string, SandboxInfo | null | Error>> {
+    const variables: Record<string, string> = { environmentId: this.#config.environmentId };
+    ids.forEach((id, i) => (variables[`id${i}`] = id));
+    try {
+      const { data, fieldErrors } = await requestGraphQLFields(
+        this.#config,
+        sandboxesByIdDocument(ids.length),
+        variables,
+      );
+      return new Map(ids.map((id, i) => [id, fieldErrors.get(`s${i}`) ?? data[`s${i}`] ?? null]));
+    } catch (error) {
+      return new Map(ids.map(id => [id, error instanceof Error ? error : new Error(String(error))]));
+    }
   }
 
   async #pollUntilReady<T>(args: {
@@ -578,6 +575,38 @@ export class SandboxEngine {
 
     return data.sandboxes.edges.map(edge => edge.node);
   }
+}
+
+const SANDBOX_FIELDS = RailwaySandboxDocument.definitions.find(
+  d => d.kind === Kind.FRAGMENT_DEFINITION,
+);
+
+function breadth(selectionSet: SelectionSetNode | undefined): number {
+  return (selectionSet?.selections ?? []).reduce(
+    (n, selection) =>
+      n +
+      (selection.kind === Kind.FIELD ? 1 : 0) +
+      (selection.kind === Kind.FRAGMENT_SPREAD ? 0 : breadth(selection.selectionSet)),
+    0,
+  );
+}
+
+// Backboard refuses a query selecting over 500 fields (its complexity breadth limit).
+const MAX_QUERY_BREADTH = 500;
+const SANDBOXES_PER_REQUEST = Math.floor(
+  MAX_QUERY_BREADTH / (1 + breadth(SANDBOX_FIELDS?.selectionSet)),
+);
+
+function sandboxesByIdDocument(
+  count: number,
+): TypedDocumentNode<Record<string, SandboxInfo | null>, Record<string, string>> {
+  const ids = Array.from({ length: count }, (_, i) => i);
+  return parse(
+    `query RailwaySandboxesById($environmentId: String!, ${ids.map(i => `$id${i}: String!`).join(", ")}) {
+      ${ids.map(i => `s${i}: sandbox(environmentId: $environmentId, id: $id${i}) { ...RailwaySandboxFields }`).join("\n")}
+    }
+    ${SANDBOX_FIELDS ? print(SANDBOX_FIELDS) : ""}`,
+  );
 }
 
 function isSandboxTerminal(status: SandboxInfo["status"]): boolean {

@@ -15,8 +15,8 @@ export interface RunningWatchOptions {
   config: NormalizedRailwayClientConfig;
   environmentId: string;
   delays: { initialMs: number; maxMs: number };
-  /** Current state of each id, null when it no longer exists. */
-  refresh(ids: string[]): Promise<Map<string, SandboxInfo | null>>;
+  /** Current state of each id: null when it no longer exists, an Error when its lookup failed. */
+  refresh(ids: string[]): Promise<Map<string, SandboxInfo | null | Error>>;
   /** Returns the sandbox once ready, undefined to keep waiting; throws to fail the wait. */
   settle(info: SandboxInfo | null, id: string, startedAt: number): SandboxInfo | undefined;
 }
@@ -95,7 +95,7 @@ class EnvironmentWatch {
 
   async #refresh(): Promise<void> {
     const ids = [...this.#waiters.keys()];
-    let infos: Map<string, SandboxInfo | null>;
+    let infos: Map<string, SandboxInfo | null | Error>;
     try {
       infos = await this.#options.refresh(ids);
     } catch (error) {
@@ -106,7 +106,9 @@ class EnvironmentWatch {
       const waiter = this.#waiters.get(id);
       if (!waiter) continue;
       try {
-        const ready = this.#options.settle(infos.get(id) ?? null, id, waiter.startedAt);
+        const info = infos.get(id) ?? null;
+        if (info instanceof Error) throw info;
+        const ready = this.#options.settle(info, id, waiter.startedAt);
         if (ready) this.#finish(id, w => w.resolve(ready));
       } catch (error) {
         this.#finish(id, w => w.reject(error));

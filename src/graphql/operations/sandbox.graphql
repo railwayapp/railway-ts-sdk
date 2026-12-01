@@ -19,20 +19,6 @@ query RailwaySandbox($environmentId: String!, $id: String!) {
   }
 }
 
-query RailwayActiveSandboxes($environmentId: String!, $first: Int, $after: String) {
-  sandboxes(environmentId: $environmentId, active: true, first: $first, after: $after) {
-    edges {
-      node {
-        ...RailwaySandboxFields
-      }
-    }
-    pageInfo {
-      hasNextPage
-      endCursor
-    }
-  }
-}
-
 query RailwaySandboxes(
   $environmentId: String!
   $first: Int

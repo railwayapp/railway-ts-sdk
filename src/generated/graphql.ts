@@ -6145,6 +6145,12 @@ export type Query = {
   projectsByIds: Array<Project>;
   /** Get public Railway stats. */
   publicStats: PublicStats;
+  /** Evaluates a RailQL expression over an environment. A query that fails to compile, resolve or run is an error with `extensions.code` `RAILQL_QUERY_ERROR` and its problems in `extensions.diagnostics`, each shaped like `RailqlDiagnostic`. A caller without RailQL gets `RAILQL_NOT_ENABLED` */
+  railqlQuery: RailqlResult;
+  /** The metrics and event sources a RailQL query against this environment may reference */
+  railqlSchema: RailqlSchema;
+  /** Compiles a RailQL query and resolves its names without running it. Problems with the query come back in `diagnostics`, not as an error */
+  railqlValidate: RailqlValidation;
   /** Get a Railway domain by ID */
   railwayDomain: RailwayDomain;
   /** Get a Railway domain by its domain name within a workspace */
@@ -6928,6 +6934,28 @@ export type QueryProjectsByIdsArgs = {
 };
 
 
+export type QueryRailqlQueryArgs = {
+  endDate?: InputMaybe<Scalars['DateTime']['input']>;
+  environmentId: Scalars['String']['input'];
+  histogram?: InputMaybe<RailqlHistogramInput>;
+  query: Scalars['String']['input'];
+  rows?: InputMaybe<RailqlRowsInput>;
+  startDate: Scalars['DateTime']['input'];
+  stepSeconds?: InputMaybe<Scalars['Int']['input']>;
+};
+
+
+export type QueryRailqlSchemaArgs = {
+  environmentId: Scalars['String']['input'];
+};
+
+
+export type QueryRailqlValidateArgs = {
+  environmentId: Scalars['String']['input'];
+  query: Scalars['String']['input'];
+};
+
+
 export type QueryRailwayDomainArgs = {
   id: Scalars['String']['input'];
 };
@@ -7669,6 +7697,291 @@ export type QueryWorkspaceTemplatesConnectionEdge = {
   __typename?: 'QueryWorkspaceTemplatesConnectionEdge';
   cursor: Scalars['String']['output'];
   node: Template;
+};
+
+/** What `@path` reads on an event source: a JSON object (a log line's members), flat key-value maps (a span's attributes), or nothing */
+export type RailqlAttributes =
+  | 'MAP'
+  | 'NONE'
+  | 'OBJECT';
+
+/** Opaque cursors for the next page; null when the page is empty */
+export type RailqlCursors = {
+  __typename?: 'RailqlCursors';
+  newest?: Maybe<Scalars['String']['output']>;
+  oldest?: Maybe<Scalars['String']['output']>;
+};
+
+/** A problem with a query, positioned in its text. `code` names it, e.g. `E_UNKNOWN_LABEL`; the RailQL errors and limits docs list every code */
+export type RailqlDiagnostic = {
+  __typename?: 'RailqlDiagnostic';
+  code: Scalars['String']['output'];
+  /** Structured numbers behind the message, e.g. series counts per label */
+  details?: Maybe<Scalars['JSON']['output']>;
+  /** Exclusive end offset into the query string, in UTF-16 code units */
+  end: Scalars['Int']['output'];
+  fix?: Maybe<RailqlFix>;
+  message: Scalars['String']['output'];
+  /** `error` or `warning` */
+  severity: Scalars['String']['output'];
+  /** Inclusive start offset into the query string, in UTF-16 code units */
+  start: Scalars['Int']['output'];
+};
+
+/** An event source a query may read */
+export type RailqlEventSource = {
+  __typename?: 'RailqlEventSource';
+  attributes: RailqlAttributes;
+  /** UCUM unit of `rollup count`, e.g. `{requests}` */
+  countUnit: Scalars['String']['output'];
+  description: Scalars['String']['output'];
+  fields: Array<RailqlFieldDefinition>;
+  filterOnly: Array<RailqlFilterOnlyDefinition>;
+  /** For a derived source, the source its filter matches: a row is in when one of that source's events matches (`traces` filters `spans`) */
+  filterSource?: Maybe<Scalars['String']['output']>;
+  /** Labels a rollup may group by that have no column of their own */
+  foldLabels: Array<Scalars['String']['output']>;
+  /** Whether events have a message, which a quoted search matches */
+  hasMessage: Scalars['Boolean']['output'];
+  labels: Array<RailqlLabelDefinition>;
+  retentionDays: Scalars['Int']['output'];
+  retired: Array<RailqlRetiredName>;
+  source: Scalars['String']['output'];
+};
+
+/** A name an event rollup function may take */
+export type RailqlFieldDefinition = {
+  __typename?: 'RailqlFieldDefinition';
+  /** Other spellings a filter accepts for this name; clients never suggest them */
+  aliases: Array<Scalars['String']['output']>;
+  description: Scalars['String']['output'];
+  name: Scalars['String']['output'];
+  type: RailqlFieldType;
+  /** UCUM unit; `1` for a plain number or text */
+  unit: Scalars['String']['output'];
+};
+
+/** How a value reads: a number, text, or JSON (a rows column holding an open-set attribute map or a span's events) */
+export type RailqlFieldType =
+  | 'JSON'
+  | 'NUMBER'
+  | 'TEXT';
+
+/** A name a filter may use that has no column to group on or aggregate */
+export type RailqlFilterOnlyDefinition = {
+  __typename?: 'RailqlFilterOnlyDefinition';
+  aliases: Array<Scalars['String']['output']>;
+  case?: Maybe<RailqlValueCase>;
+  name: Scalars['String']['output'];
+  /** Why the name has no column to group on */
+  reason?: Maybe<Scalars['String']['output']>;
+  topLevelOnly: Scalars['Boolean']['output'];
+  values?: Maybe<Array<Scalars['String']['output']>>;
+};
+
+/** A rewrite of the whole query the client may apply with one click */
+export type RailqlFix = {
+  __typename?: 'RailqlFix';
+  query: Scalars['String']['output'];
+  title: Scalars['String']['output'];
+};
+
+/** Whether more rows exist past this page on either side */
+export type RailqlHasMore = {
+  __typename?: 'RailqlHasMore';
+  newer: Scalars['Boolean']['output'];
+  older: Scalars['Boolean']['output'];
+};
+
+/** The histogram companion of a Rows-typed query: counts per bucket over the range for the same filter. An error on any other query */
+export type RailqlHistogramInput = {
+  /** Labels to count by; defaults to the source's severity or status label (`level`, `http_status_class`, `status`, `direction`) */
+  by?: InputMaybe<Array<Scalars['String']['input']>>;
+  /** Buckets across the range; the step is max(10 s, range / maxBuckets) on the grid's ladder. Defaults to 50, caps at 1000 */
+  maxBuckets?: InputMaybe<Scalars['Int']['input']>;
+};
+
+/** The OpenTelemetry instrument kind of a series */
+export type RailqlKind =
+  | 'Counter'
+  | 'Gauge'
+  | 'Histogram'
+  | 'UpDownCounter';
+
+export type RailqlLabel = {
+  __typename?: 'RailqlLabel';
+  /** The value as a human name: a `service`, `peer` or `volume` id's name, a `deployment` id's label (its image, CLI message or commit message), a `replica` id's region; null when the value already reads as is */
+  display?: Maybe<Scalars['String']['output']>;
+  key: Scalars['String']['output'];
+  value: Scalars['String']['output'];
+};
+
+/** A name a query may group by and filter on */
+export type RailqlLabelDefinition = {
+  __typename?: 'RailqlLabelDefinition';
+  /** Other spellings a filter accepts for this name; clients never suggest them */
+  aliases: Array<Scalars['String']['output']>;
+  case?: Maybe<RailqlValueCase>;
+  description: Scalars['String']['output'];
+  /** A per-row identifier (a request, span or trace id): each value names one event, so clients suggest no values for it */
+  identifier: Scalars['Boolean']['output'];
+  /** Values are Railway ids, which a client resolves to names */
+  isId: Scalars['Boolean']['output'];
+  name: Scalars['String']['output'];
+  /** A filter may use this name only as a top-level conjunct, because it narrows the query's scope rather than filtering rows */
+  topLevelOnly: Scalars['Boolean']['output'];
+  /** Every value of an enumerated name, in its stored spelling; null when the values are open */
+  values?: Maybe<Array<Scalars['String']['output']>>;
+};
+
+/** A metric a query may read */
+export type RailqlMetricDefinition = {
+  __typename?: 'RailqlMetricDefinition';
+  description: Scalars['String']['output'];
+  kind: RailqlKind;
+  name: Scalars['String']['output'];
+  /** Attribute labels a series may carry */
+  pointLabels: Array<Scalars['String']['output']>;
+  /** Labels every series of the metric carries */
+  resourceLabels: Array<Scalars['String']['output']>;
+  /** UCUM unit */
+  unit: Scalars['String']['output'];
+};
+
+export type RailqlResult = RailqlRowsResult | RailqlScalarResult | RailqlSeriesResult;
+
+export type RailqlResultType =
+  | 'ROWS'
+  | 'SCALAR'
+  | 'SERIES';
+
+/** A name an event source no longer has, with the spellings that replaced it */
+export type RailqlRetiredName = {
+  __typename?: 'RailqlRetiredName';
+  name: Scalars['String']['output'];
+  replacedBy: Array<Scalars['String']['output']>;
+};
+
+/** One row, its values aligned to the result's columns */
+export type RailqlRow = {
+  __typename?: 'RailqlRow';
+  /** Aligned to `values`: each value as a human name, as a label's `display` reads (a `service` or `peer` id's name, a `deployment` id's label, a `replica` id's region); null when the value already reads as is */
+  display: Array<Maybe<Scalars['String']['output']>>;
+  /** Aligned to `columns`; null is an absent value. A JSON column's value is an object (attributes) or a list (a span's events) */
+  values: Array<Maybe<Scalars['JSON']['output']>>;
+};
+
+/** A column of a rows result: its name and how it reads */
+export type RailqlRowColumn = {
+  __typename?: 'RailqlRowColumn';
+  name: Scalars['String']['output'];
+  type: RailqlFieldType;
+};
+
+/** Paging for a Rows-typed query */
+export type RailqlRowsInput = {
+  /** A subset of the source's columns; defaults to every column but the JSON ones (`attributes`, a span's `span_attributes`, `resource_attributes` and `events`), which are asked for by name */
+  columns?: InputMaybe<Array<Scalars['String']['input']>>;
+  /** An opaque cursor from a previous page; absent pages from the end */
+  cursor?: InputMaybe<Scalars['String']['input']>;
+  /** Rows after the cursor; defaults to 0, caps at 5000 */
+  newer?: InputMaybe<Scalars['Int']['input']>;
+  /** Rows at or before the cursor; defaults to 100, caps at 5000. 0 does not look, so `hasMore.older` is false */
+  older?: InputMaybe<Scalars['Int']['input']>;
+};
+
+/** The rows a Rows-typed query produced, newest first, with paging cursors */
+export type RailqlRowsResult = {
+  __typename?: 'RailqlRowsResult';
+  columns: Array<RailqlRowColumn>;
+  cursors: RailqlCursors;
+  hasMore: RailqlHasMore;
+  /** The histogram companion the request asked for: `<source>{<filter>} rollup count by <by>` over the range; null when none was asked for */
+  histogram?: Maybe<RailqlSeriesResult>;
+  rangeEnd: Scalars['DateTime']['output'];
+  rangeStart: Scalars['DateTime']['output'];
+  /** Tuples in `columns` order, newest first; ids are ids, named in `display` */
+  rows: Array<RailqlRow>;
+  warnings: Array<RailqlWarning>;
+};
+
+/** A query with no source, e.g. `8 GiB` */
+export type RailqlScalarResult = {
+  __typename?: 'RailqlScalarResult';
+  unit: Scalars['String']['output'];
+  value: Scalars['Float']['output'];
+};
+
+/** Everything a RailQL query against an environment may reference. Label values and attribute keys are not part of it; they come from their own queries. */
+export type RailqlSchema = {
+  __typename?: 'RailqlSchema';
+  events: Array<RailqlEventSource>;
+  /** What each label a metric carries means */
+  metricLabels: Array<RailqlLabelDefinition>;
+  metrics: Array<RailqlMetricDefinition>;
+  /** Changes whenever anything else on this type does, so a client can cache the schema by it */
+  version: Scalars['String']['output'];
+};
+
+/** One series of a RailQL result */
+export type RailqlSeries = {
+  __typename?: 'RailqlSeries';
+  /** The series' labels; empty when the query collapses to one series */
+  labels: Array<RailqlLabel>;
+  /** Aligned to the result's timestamps; null is a gap; a number, or for a Histogram a distribution {count, sum, min, max, zeros, buckets} */
+  values: Array<Maybe<Scalars['JSON']['output']>>;
+};
+
+/** The series a RailQL query produced over a shared time grid */
+export type RailqlSeriesResult = {
+  __typename?: 'RailqlSeriesResult';
+  kind: RailqlKind;
+  /** Whether a graph that ends at now may stay current by running the same query from the first of its last 5 buckets (`timestamps`) at this `stepSeconds`, and splicing that in. False for a single step, and for a query whose steps depend on the whole range (`cumsum`) or on which series have rows in it. */
+  liveTail: Scalars['Boolean']['output'];
+  rangeEnd: Scalars['DateTime']['output'];
+  /** The range read, after retention: later than the requested start when a source keeps less (see the `W_RANGE_CLAMPED` warning) */
+  rangeStart: Scalars['DateTime']['output'];
+  series: Array<RailqlSeries>;
+  /** The effective step, after the 30 s floor and the point cap; the range itself for `stepSeconds: 0` */
+  stepSeconds: Scalars['Int']['output'];
+  /** Bucket starts in unix seconds; one, the range's start, for `stepSeconds: 0` */
+  timestamps: Array<Scalars['Int']['output']>;
+  /** UCUM unit of the values, e.g. "By", "s", "By/s", "%" */
+  unit: Scalars['String']['output'];
+  warnings: Array<RailqlWarning>;
+  windowSeconds?: Maybe<Scalars['Int']['output']>;
+};
+
+/** What a query would produce, without running it */
+export type RailqlValidation = {
+  __typename?: 'RailqlValidation';
+  /** The query in canonical form */
+  canonical?: Maybe<Scalars['String']['output']>;
+  /** Every column a rows query's pages can carry, in order. The JSON ones are left out of a page unless `RailqlRowsInput.columns` names them */
+  columns?: Maybe<Array<RailqlRowColumn>>;
+  diagnostics: Array<RailqlDiagnostic>;
+  /** The labels each series of the result carries */
+  keys?: Maybe<Array<Scalars['String']['output']>>;
+  kind?: Maybe<RailqlKind>;
+  resultType?: Maybe<RailqlResultType>;
+  /** The event source a rows query reads */
+  source?: Maybe<Scalars['String']['output']>;
+  unit?: Maybe<Scalars['String']['output']>;
+  valid: Scalars['Boolean']['output'];
+  windowSeconds?: Maybe<Scalars['Int']['output']>;
+};
+
+/** The case a name's values are stored in; a filter value is normalised to it */
+export type RailqlValueCase =
+  | 'LOWER'
+  | 'UPPER';
+
+export type RailqlWarning = {
+  __typename?: 'RailqlWarning';
+  code: Scalars['String']['output'];
+  /** Structured facts behind the message; for `W_RANGE_CLAMPED`, the `source`, the `reason` (`plan`, `stored`, `visibility`, or `unavailable` when the plan's retention couldn't be loaded), the `days` kept and the instant read `from` */
+  details?: Maybe<Scalars['JSON']['output']>;
+  message: Scalars['String']['output'];
 };
 
 export type RailwayDomain = {
@@ -8735,6 +9048,8 @@ export type Subscription = {
   networkFlowLogs: Array<NetworkFlowLog>;
   /** Subscribe to notification delivery updates (created and resolved) for the authenticated user */
   notificationDeliveryUpdated: NotificationDeliveryUpdate;
+  /** Tails a Rows-typed RailQL query: the requested page first, then rows as they arrive. A row that lands up to 60 s, and within 5 000 rows, behind the tail's position (producer clocks, spans written when they end) comes later and older than rows already sent, so insert by timestamp; later or further back it is not sent. Every page's `cursors.newest` is the tail's position, past every row sent and every range read through, to resume from. Completes after 10 minutes; ends with an error after three failed polls in a row. An account can have 5 tails open at once by default; one more fails with the error code `RAILQL_TAIL_LIMIT` until one ends */
+  railqlRows: RailqlRowsResult;
   /** Subscribe to migration progress updates for a volume */
   replicationProgress: VolumeReplicationProgressUpdate;
 };
@@ -8819,6 +9134,14 @@ export type SubscriptionNetworkFlowLogsArgs = {
   environmentId: Scalars['String']['input'];
   filter?: InputMaybe<Scalars['String']['input']>;
   serviceId?: InputMaybe<Scalars['String']['input']>;
+};
+
+
+export type SubscriptionRailqlRowsArgs = {
+  environmentId: Scalars['String']['input'];
+  query: Scalars['String']['input'];
+  rows?: InputMaybe<RailqlRowsInput>;
+  startDate: Scalars['DateTime']['input'];
 };
 
 
@@ -10096,15 +10419,6 @@ export type RailwaySandboxQueryVariables = Exact<{
 
 export type RailwaySandboxQuery = { __typename?: 'Query', sandbox?: { __typename?: 'Sandbox', id: string, status: SandboxStatus, networkIsolation: SandboxNetworkIsolation, environmentId: string, region: string, idleTimeoutMinutes?: number | null, createdAt: string, domains: Array<{ __typename?: 'SandboxDomain', prefix: string, port: number, domain: string }> } | null };
 
-export type RailwayActiveSandboxesQueryVariables = Exact<{
-  environmentId: Scalars['String']['input'];
-  first?: InputMaybe<Scalars['Int']['input']>;
-  after?: InputMaybe<Scalars['String']['input']>;
-}>;
-
-
-export type RailwayActiveSandboxesQuery = { __typename?: 'Query', sandboxes: { __typename?: 'QuerySandboxesConnection', edges: Array<{ __typename?: 'QuerySandboxesConnectionEdge', node: { __typename?: 'Sandbox', id: string, status: SandboxStatus, networkIsolation: SandboxNetworkIsolation, environmentId: string, region: string, idleTimeoutMinutes?: number | null, createdAt: string, domains: Array<{ __typename?: 'SandboxDomain', prefix: string, port: number, domain: string }> } }>, pageInfo: { __typename?: 'PageInfo', hasNextPage: boolean, endCursor?: string | null } } };
-
 export type RailwaySandboxesQueryVariables = Exact<{
   environmentId: Scalars['String']['input'];
   first?: InputMaybe<Scalars['Int']['input']>;
@@ -10226,7 +10540,6 @@ export const RailwaySandboxCheckpointFieldsFragmentDoc = {"kind":"Document","def
 export const RailwaySandboxSessionFieldsFragmentDoc = {"kind":"Document","definitions":[{"kind":"FragmentDefinition","name":{"kind":"Name","value":"RailwaySandboxSessionFields"},"typeCondition":{"kind":"NamedType","name":{"kind":"Name","value":"SandboxSession"}},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"name"}},{"kind":"Field","name":{"kind":"Name","value":"kind"}},{"kind":"Field","name":{"kind":"Name","value":"runState"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"running"}},{"kind":"Field","name":{"kind":"Name","value":"exitCode"}},{"kind":"Field","name":{"kind":"Name","value":"exitedAt"}}]}},{"kind":"Field","name":{"kind":"Name","value":"attached"}},{"kind":"Field","name":{"kind":"Name","value":"command"}},{"kind":"Field","name":{"kind":"Name","value":"foregroundActive"}},{"kind":"Field","name":{"kind":"Name","value":"createdAt"}}]}}]} as unknown as DocumentNode<RailwaySandboxSessionFieldsFragment, unknown>;
 export const RailwayProjectTokenDocument = {"kind":"Document","definitions":[{"kind":"OperationDefinition","operation":"query","name":{"kind":"Name","value":"RailwayProjectToken"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"projectToken"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"projectId"}},{"kind":"Field","name":{"kind":"Name","value":"environmentId"}}]}}]}}]} as unknown as DocumentNode<RailwayProjectTokenQuery, RailwayProjectTokenQueryVariables>;
 export const RailwaySandboxDocument = {"kind":"Document","definitions":[{"kind":"OperationDefinition","operation":"query","name":{"kind":"Name","value":"RailwaySandbox"},"variableDefinitions":[{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"environmentId"}},"type":{"kind":"NonNullType","type":{"kind":"NamedType","name":{"kind":"Name","value":"String"}}}},{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"id"}},"type":{"kind":"NonNullType","type":{"kind":"NamedType","name":{"kind":"Name","value":"String"}}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"sandbox"},"arguments":[{"kind":"Argument","name":{"kind":"Name","value":"environmentId"},"value":{"kind":"Variable","name":{"kind":"Name","value":"environmentId"}}},{"kind":"Argument","name":{"kind":"Name","value":"id"},"value":{"kind":"Variable","name":{"kind":"Name","value":"id"}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"FragmentSpread","name":{"kind":"Name","value":"RailwaySandboxFields"}}]}}]}},{"kind":"FragmentDefinition","name":{"kind":"Name","value":"RailwaySandboxFields"},"typeCondition":{"kind":"NamedType","name":{"kind":"Name","value":"Sandbox"}},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"status"}},{"kind":"Field","name":{"kind":"Name","value":"networkIsolation"}},{"kind":"Field","name":{"kind":"Name","value":"domains"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"prefix"}},{"kind":"Field","name":{"kind":"Name","value":"port"}},{"kind":"Field","name":{"kind":"Name","value":"domain"}}]}},{"kind":"Field","name":{"kind":"Name","value":"environmentId"}},{"kind":"Field","name":{"kind":"Name","value":"region"}},{"kind":"Field","name":{"kind":"Name","value":"idleTimeoutMinutes"}},{"kind":"Field","name":{"kind":"Name","value":"createdAt"}}]}}]} as unknown as DocumentNode<RailwaySandboxQuery, RailwaySandboxQueryVariables>;
-export const RailwayActiveSandboxesDocument = {"kind":"Document","definitions":[{"kind":"OperationDefinition","operation":"query","name":{"kind":"Name","value":"RailwayActiveSandboxes"},"variableDefinitions":[{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"environmentId"}},"type":{"kind":"NonNullType","type":{"kind":"NamedType","name":{"kind":"Name","value":"String"}}}},{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"first"}},"type":{"kind":"NamedType","name":{"kind":"Name","value":"Int"}}},{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"after"}},"type":{"kind":"NamedType","name":{"kind":"Name","value":"String"}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"sandboxes"},"arguments":[{"kind":"Argument","name":{"kind":"Name","value":"environmentId"},"value":{"kind":"Variable","name":{"kind":"Name","value":"environmentId"}}},{"kind":"Argument","name":{"kind":"Name","value":"active"},"value":{"kind":"BooleanValue","value":true}},{"kind":"Argument","name":{"kind":"Name","value":"first"},"value":{"kind":"Variable","name":{"kind":"Name","value":"first"}}},{"kind":"Argument","name":{"kind":"Name","value":"after"},"value":{"kind":"Variable","name":{"kind":"Name","value":"after"}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"edges"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"node"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"FragmentSpread","name":{"kind":"Name","value":"RailwaySandboxFields"}}]}}]}},{"kind":"Field","name":{"kind":"Name","value":"pageInfo"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"hasNextPage"}},{"kind":"Field","name":{"kind":"Name","value":"endCursor"}}]}}]}}]}},{"kind":"FragmentDefinition","name":{"kind":"Name","value":"RailwaySandboxFields"},"typeCondition":{"kind":"NamedType","name":{"kind":"Name","value":"Sandbox"}},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"status"}},{"kind":"Field","name":{"kind":"Name","value":"networkIsolation"}},{"kind":"Field","name":{"kind":"Name","value":"domains"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"prefix"}},{"kind":"Field","name":{"kind":"Name","value":"port"}},{"kind":"Field","name":{"kind":"Name","value":"domain"}}]}},{"kind":"Field","name":{"kind":"Name","value":"environmentId"}},{"kind":"Field","name":{"kind":"Name","value":"region"}},{"kind":"Field","name":{"kind":"Name","value":"idleTimeoutMinutes"}},{"kind":"Field","name":{"kind":"Name","value":"createdAt"}}]}}]} as unknown as DocumentNode<RailwayActiveSandboxesQuery, RailwayActiveSandboxesQueryVariables>;
 export const RailwaySandboxesDocument = {"kind":"Document","definitions":[{"kind":"OperationDefinition","operation":"query","name":{"kind":"Name","value":"RailwaySandboxes"},"variableDefinitions":[{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"environmentId"}},"type":{"kind":"NonNullType","type":{"kind":"NamedType","name":{"kind":"Name","value":"String"}}}},{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"first"}},"type":{"kind":"NamedType","name":{"kind":"Name","value":"Int"}}},{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"after"}},"type":{"kind":"NamedType","name":{"kind":"Name","value":"String"}}},{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"before"}},"type":{"kind":"NamedType","name":{"kind":"Name","value":"String"}}},{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"last"}},"type":{"kind":"NamedType","name":{"kind":"Name","value":"Int"}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"sandboxes"},"arguments":[{"kind":"Argument","name":{"kind":"Name","value":"environmentId"},"value":{"kind":"Variable","name":{"kind":"Name","value":"environmentId"}}},{"kind":"Argument","name":{"kind":"Name","value":"first"},"value":{"kind":"Variable","name":{"kind":"Name","value":"first"}}},{"kind":"Argument","name":{"kind":"Name","value":"after"},"value":{"kind":"Variable","name":{"kind":"Name","value":"after"}}},{"kind":"Argument","name":{"kind":"Name","value":"before"},"value":{"kind":"Variable","name":{"kind":"Name","value":"before"}}},{"kind":"Argument","name":{"kind":"Name","value":"last"},"value":{"kind":"Variable","name":{"kind":"Name","value":"last"}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"edges"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"node"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"FragmentSpread","name":{"kind":"Name","value":"RailwaySandboxFields"}}]}}]}},{"kind":"Field","name":{"kind":"Name","value":"pageInfo"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"hasNextPage"}},{"kind":"Field","name":{"kind":"Name","value":"endCursor"}}]}}]}}]}},{"kind":"FragmentDefinition","name":{"kind":"Name","value":"RailwaySandboxFields"},"typeCondition":{"kind":"NamedType","name":{"kind":"Name","value":"Sandbox"}},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"status"}},{"kind":"Field","name":{"kind":"Name","value":"networkIsolation"}},{"kind":"Field","name":{"kind":"Name","value":"domains"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"prefix"}},{"kind":"Field","name":{"kind":"Name","value":"port"}},{"kind":"Field","name":{"kind":"Name","value":"domain"}}]}},{"kind":"Field","name":{"kind":"Name","value":"environmentId"}},{"kind":"Field","name":{"kind":"Name","value":"region"}},{"kind":"Field","name":{"kind":"Name","value":"idleTimeoutMinutes"}},{"kind":"Field","name":{"kind":"Name","value":"createdAt"}}]}}]} as unknown as DocumentNode<RailwaySandboxesQuery, RailwaySandboxesQueryVariables>;
 export const RailwaySandboxCreateDocument = {"kind":"Document","definitions":[{"kind":"OperationDefinition","operation":"mutation","name":{"kind":"Name","value":"RailwaySandboxCreate"},"variableDefinitions":[{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"input"}},"type":{"kind":"NonNullType","type":{"kind":"NamedType","name":{"kind":"Name","value":"SandboxCreateInput"}}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"sandboxCreate"},"arguments":[{"kind":"Argument","name":{"kind":"Name","value":"input"},"value":{"kind":"Variable","name":{"kind":"Name","value":"input"}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"FragmentSpread","name":{"kind":"Name","value":"RailwaySandboxFields"}}]}}]}},{"kind":"FragmentDefinition","name":{"kind":"Name","value":"RailwaySandboxFields"},"typeCondition":{"kind":"NamedType","name":{"kind":"Name","value":"Sandbox"}},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"status"}},{"kind":"Field","name":{"kind":"Name","value":"networkIsolation"}},{"kind":"Field","name":{"kind":"Name","value":"domains"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"prefix"}},{"kind":"Field","name":{"kind":"Name","value":"port"}},{"kind":"Field","name":{"kind":"Name","value":"domain"}}]}},{"kind":"Field","name":{"kind":"Name","value":"environmentId"}},{"kind":"Field","name":{"kind":"Name","value":"region"}},{"kind":"Field","name":{"kind":"Name","value":"idleTimeoutMinutes"}},{"kind":"Field","name":{"kind":"Name","value":"createdAt"}}]}}]} as unknown as DocumentNode<RailwaySandboxCreateMutation, RailwaySandboxCreateMutationVariables>;
 export const RailwaySandboxDestroyDocument = {"kind":"Document","definitions":[{"kind":"OperationDefinition","operation":"mutation","name":{"kind":"Name","value":"RailwaySandboxDestroy"},"variableDefinitions":[{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"id"}},"type":{"kind":"NonNullType","type":{"kind":"NamedType","name":{"kind":"Name","value":"String"}}}},{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"environmentId"}},"type":{"kind":"NonNullType","type":{"kind":"NamedType","name":{"kind":"Name","value":"String"}}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"sandboxDestroy"},"arguments":[{"kind":"Argument","name":{"kind":"Name","value":"id"},"value":{"kind":"Variable","name":{"kind":"Name","value":"id"}}},{"kind":"Argument","name":{"kind":"Name","value":"environmentId"},"value":{"kind":"Variable","name":{"kind":"Name","value":"environmentId"}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"FragmentSpread","name":{"kind":"Name","value":"RailwaySandboxFields"}}]}}]}},{"kind":"FragmentDefinition","name":{"kind":"Name","value":"RailwaySandboxFields"},"typeCondition":{"kind":"NamedType","name":{"kind":"Name","value":"Sandbox"}},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"status"}},{"kind":"Field","name":{"kind":"Name","value":"networkIsolation"}},{"kind":"Field","name":{"kind":"Name","value":"domains"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"prefix"}},{"kind":"Field","name":{"kind":"Name","value":"port"}},{"kind":"Field","name":{"kind":"Name","value":"domain"}}]}},{"kind":"Field","name":{"kind":"Name","value":"environmentId"}},{"kind":"Field","name":{"kind":"Name","value":"region"}},{"kind":"Field","name":{"kind":"Name","value":"idleTimeoutMinutes"}},{"kind":"Field","name":{"kind":"Name","value":"createdAt"}}]}}]} as unknown as DocumentNode<RailwaySandboxDestroyMutation, RailwaySandboxDestroyMutationVariables>;
