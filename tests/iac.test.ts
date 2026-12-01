@@ -215,6 +215,11 @@ describe("Railway IaC authoring", () => {
       defaultMountPath: "/var/lib/postgresql/data",
       deploy: { multiRegionConfig: { "eu-west1": { numReplicas: 1 } } },
     });
+    expect(postgres("db", { volume: { sizeMB: 50000, region: "eu-west1" } }).volume).toEqual({
+      sizeMB: 50000,
+      region: "eu-west1",
+    });
+    expect(db.volumeAttachments).toBeUndefined();
   });
 
   it("turns volume mounts into attachments", () => {

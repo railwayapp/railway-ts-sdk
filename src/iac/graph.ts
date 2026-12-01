@@ -83,6 +83,12 @@ export interface DatabaseNode extends Omit<ServiceNode, "address" | "id" | "type
   image: string;
   output: string;
   defaultMountPath?: string;
+  volume?: {
+    sizeMB?: number | null;
+    region?: string | null;
+    alerts?: VolumeConfig["alerts"];
+    allowOnlineResize?: boolean | null;
+  };
 }
 
 export interface VolumeNode extends GraphResourceBase {
