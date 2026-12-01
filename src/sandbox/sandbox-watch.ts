@@ -2,56 +2,138 @@ import {
   deriveInternalGraphQLWsEndpoint,
   type NormalizedRailwayClientConfig,
 } from "../core/config.js";
-import { subscribeGraphQL } from "../core/graphql-subscription.js";
+import {
+  subscribeGraphQL,
+  type GraphQLSubscription,
+} from "../core/graphql-subscription.js";
+import type { SandboxInfo } from "./types.js";
 
 const SANDBOX_INVALIDATION =
   "subscription RailwaySandboxInvalidation($environmentId: String!) { sandboxInvalidation(environmentId: $environmentId) { id } }";
 
-/** Poll sleeps that end early when backboard reports a sandbox change in the environment. */
-export interface SandboxWatch {
-  sleep(ms: number): Promise<void>;
-  close(): void;
+export interface RunningWatchOptions {
+  config: NormalizedRailwayClientConfig;
+  environmentId: string;
+  delays: { initialMs: number; maxMs: number };
+  /** Current state of each id, null when it no longer exists. */
+  refresh(ids: string[]): Promise<Map<string, SandboxInfo | null>>;
+  /** Returns the sandbox once ready, undefined to keep waiting; throws to fail the wait. */
+  settle(info: SandboxInfo | null, id: string, startedAt: number): SandboxInfo | undefined;
 }
 
-export function watchSandboxes(
-  config: NormalizedRailwayClientConfig,
-  environmentId: string,
-): SandboxWatch {
-  let wake: (() => void) | undefined;
-  let pending = false;
+interface Waiter {
+  startedAt: number;
+  resolve(info: SandboxInfo): void;
+  reject(error: unknown): void;
+}
 
-  const endpoint = deriveInternalGraphQLWsEndpoint(config.endpoint);
-  const subscription =
-    endpoint === undefined
-      ? undefined
-      : subscribeGraphQL(config, {
-          endpoint,
-          query: SANDBOX_INVALIDATION,
-          variables: { environmentId },
-          onNext: () => {
-            if (wake) wake();
-            else pending = true;
-          },
-        });
+// The invalidation names the environment, not the sandbox, so every waiter in
+// an environment shares one subscription and one refresh per wake.
+const watches = new Map<string, EnvironmentWatch>();
 
-  return {
-    sleep(ms) {
-      if (pending) {
-        pending = false;
-        return Promise.resolve();
+export function waitForRunning(
+  options: RunningWatchOptions,
+  id: string,
+): Promise<SandboxInfo> {
+  const key = [options.config.endpoint, options.config.token, options.environmentId].join("\n");
+  let watch = watches.get(key);
+  if (!watch) {
+    watch = new EnvironmentWatch(options, () => watches.delete(key));
+    watches.set(key, watch);
+  }
+  return watch.add(id);
+}
+
+class EnvironmentWatch {
+  readonly #options: RunningWatchOptions;
+  readonly #onIdle: () => void;
+  readonly #waiters = new Map<string, Waiter>();
+  readonly #subscription: GraphQLSubscription | undefined;
+  #delay: number;
+  #pending = false;
+  #wake: (() => void) | undefined;
+
+  constructor(options: RunningWatchOptions, onIdle: () => void) {
+    this.#options = options;
+    this.#onIdle = onIdle;
+    this.#delay = options.delays.initialMs;
+    const endpoint = deriveInternalGraphQLWsEndpoint(options.config.endpoint);
+    this.#subscription =
+      endpoint === undefined
+        ? undefined
+        : subscribeGraphQL(options.config, {
+            endpoint,
+            query: SANDBOX_INVALIDATION,
+            variables: { environmentId: options.environmentId },
+            onNext: () => {
+              if (this.#wake) this.#wake();
+              else this.#pending = true;
+            },
+          });
+    void this.#run();
+  }
+
+  add(id: string): Promise<SandboxInfo> {
+    this.#delay = this.#options.delays.initialMs;
+    return new Promise((resolve, reject) => {
+      this.#waiters.set(id, { startedAt: Date.now(), resolve, reject });
+    });
+  }
+
+  async #run(): Promise<void> {
+    try {
+      do {
+        await this.#sleep(this.#delay);
+        await this.#refresh();
+        this.#delay = Math.min(this.#delay * 2, this.#options.delays.maxMs);
+      } while (this.#waiters.size > 0);
+    } finally {
+      this.#onIdle();
+      this.#subscription?.close();
+    }
+  }
+
+  async #refresh(): Promise<void> {
+    const ids = [...this.#waiters.keys()];
+    let infos: Map<string, SandboxInfo | null>;
+    try {
+      infos = await this.#options.refresh(ids);
+    } catch (error) {
+      for (const id of ids) this.#finish(id, waiter => waiter.reject(error));
+      return;
+    }
+    for (const id of ids) {
+      const waiter = this.#waiters.get(id);
+      if (!waiter) continue;
+      try {
+        const ready = this.#options.settle(infos.get(id) ?? null, id, waiter.startedAt);
+        if (ready) this.#finish(id, w => w.resolve(ready));
+      } catch (error) {
+        this.#finish(id, w => w.reject(error));
       }
-      return new Promise(resolve => {
-        const done = (): void => {
-          clearTimeout(timer);
-          wake = undefined;
-          resolve();
-        };
-        const timer = setTimeout(done, ms);
-        wake = done;
-      });
-    },
-    close() {
-      subscription?.close();
-    },
-  };
+    }
+  }
+
+  #finish(id: string, settle: (waiter: Waiter) => void): void {
+    const waiter = this.#waiters.get(id);
+    if (!waiter) return;
+    this.#waiters.delete(id);
+    settle(waiter);
+  }
+
+  #sleep(ms: number): Promise<void> {
+    if (this.#pending) {
+      this.#pending = false;
+      return Promise.resolve();
+    }
+    return new Promise(resolve => {
+      const done = (): void => {
+        clearTimeout(timer);
+        this.#wake = undefined;
+        resolve();
+      };
+      const timer = setTimeout(done, ms);
+      this.#wake = done;
+    });
+  }
 }

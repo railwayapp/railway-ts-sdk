@@ -12,6 +12,7 @@ import {
   RailwaySandboxDestroyDocument,
   RailwaySandboxHeartbeatDocument,
   RailwaySandboxDocument,
+  RailwayActiveSandboxesDocument,
   RailwaySandboxesDocument,
   RailwaySandboxCheckpointCreateDocument,
   RailwaySandboxCheckpointDeleteDocument,
@@ -38,6 +39,8 @@ import {
   type RailwaySandboxExecMutationVariables,
   type RailwaySandboxSessionsQuery,
   type RailwaySandboxSessionsQueryVariables,
+  type RailwayActiveSandboxesQuery,
+  type RailwayActiveSandboxesQueryVariables,
   type RailwaySandboxesQuery,
   type RailwaySandboxesQueryVariables,
   type RailwaySandboxQuery,
@@ -56,7 +59,7 @@ import {
 } from "./errors.js";
 import { ExecSocketPool } from "../core/exec-socket-pool.js";
 import { startExec, type ExecContext, type ExecHandle } from "./exec.js";
-import { watchSandboxes } from "./sandbox-watch.js";
+import { waitForRunning } from "./sandbox-watch.js";
 import { ShellTokens } from "./shell-token.js";
 import { createSandboxFiles, type SandboxFiles } from "./files.js";
 import type {
@@ -380,43 +383,72 @@ export class SandboxEngine {
       throw new SandboxFailedError({ id: created.id, status: created.status });
     }
 
-    const watch = watchSandboxes(this.#config, this.environmentId);
-    try {
-      return await this.#pollUntilReady({
+    return waitForRunning(
+      {
+        config: this.#config,
+        environmentId: this.environmentId,
         delays: RUNNING_POLL,
-        sleep: watch.sleep,
-        poll: () => this.#getOrThrow(created.id),
-        isReady: info => info.status === "RUNNING",
-        isTerminal: info => isSandboxTerminal(info.status),
-        describe: info => `sandbox ${info.id} status=${info.status}`,
-        onTerminal: info => {
-          throw new SandboxFailedError({ id: info.id, status: info.status });
+        refresh: ids => this.#refreshSandboxes(ids),
+        settle: (info, id, startedAt) => {
+          if (!info) {
+            throw new SandboxNotFoundError({ id, environmentId: this.environmentId });
+          }
+          const elapsedSec = ((Date.now() - startedAt) / 1000).toFixed(1);
+          if (info.status === "RUNNING") {
+            this.#config.log(`sandbox ${id} status=RUNNING ready after ${elapsedSec}s`);
+            return info;
+          }
+          if (isSandboxTerminal(info.status)) {
+            throw new SandboxFailedError({ id, status: info.status });
+          }
+          if (Date.now() - startedAt >= READINESS_TIMEOUT_MS) {
+            throw new SandboxTimeoutError({
+              resource: "sandbox",
+              id,
+              lastStatus: info.status,
+              timeoutMs: READINESS_TIMEOUT_MS,
+            });
+          }
+          return undefined;
         },
-        onTimeout: info => {
-          throw new SandboxTimeoutError({
-            resource: "sandbox",
-            id: info.id,
-            lastStatus: info.status,
-            timeoutMs: READINESS_TIMEOUT_MS,
-          });
-        },
-      });
-    } finally {
-      watch.close();
-    }
+      },
+      created.id,
+    );
   }
 
-  async #getOrThrow(id: string): Promise<SandboxInfo> {
-    const info = await this.get(id);
-    if (!info) {
-      throw new SandboxNotFoundError({ id, environmentId: this.environmentId });
+  /** One `get` for a lone waiter, else the newest active sandboxes; `get` covers any that left the active list. */
+  async #refreshSandboxes(ids: string[]): Promise<Map<string, SandboxInfo | null>> {
+    if (ids.length === 1) {
+      return new Map([[ids[0]!, await this.get(ids[0]!)]]);
     }
-    return info;
+    const wanted = new Set(ids);
+    const found = new Map<string, SandboxInfo | null>();
+    let after: string | undefined;
+    do {
+      const variables: RailwayActiveSandboxesQueryVariables = {
+        environmentId: this.#config.environmentId,
+        first: ids.length,
+      };
+      if (after !== undefined) variables.after = after;
+      const { sandboxes } = await requestGraphQL<
+        RailwayActiveSandboxesQuery,
+        RailwayActiveSandboxesQueryVariables
+      >(this.#config, RailwayActiveSandboxesDocument, variables);
+      for (const { node } of sandboxes.edges) {
+        if (wanted.has(node.id)) found.set(node.id, node);
+      }
+      after = sandboxes.pageInfo.hasNextPage
+        ? (sandboxes.pageInfo.endCursor ?? undefined)
+        : undefined;
+    } while (after !== undefined && found.size < wanted.size);
+    for (const id of ids) {
+      if (!found.has(id)) found.set(id, await this.get(id));
+    }
+    return found;
   }
 
   async #pollUntilReady<T>(args: {
     delays: { initialMs: number; maxMs: number };
-    sleep?: (ms: number) => Promise<void>;
     poll: () => Promise<T>;
     isReady: (value: T) => boolean;
     isTerminal: (value: T) => boolean;
@@ -429,7 +461,7 @@ export class SandboxEngine {
     let delay = args.delays.initialMs;
     let last: T;
     do {
-      await (args.sleep ?? sleep)(delay);
+      await sleep(delay);
       last = await args.poll();
       const elapsedSec = ((Date.now() - start) / 1000).toFixed(1);
       if (args.isReady(last)) {
