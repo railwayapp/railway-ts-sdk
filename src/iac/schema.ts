@@ -106,7 +106,8 @@ export type ServiceSource = {
 export type ServiceNetworking = {
   serviceDomains?: Record<string, DomainConfig | null> | null;
   customDomains?: Record<string, DomainConfig | null> | null;
-  tcpProxies?: Record<string, Record<string, never> | null> | null;
+  /** Set an individual port to `null` to remove its proxy. Omitted ports are preserved. */
+  tcpProxies?: Record<string, Record<string, never> | null>;
   privateNetworkEndpoint?: string | null;
 };
 
