@@ -95,6 +95,7 @@ export interface VolumeNode extends GraphResourceBase {
   address: `volume.${string}`;
   type: "volume";
   config?: VolumeConfig;
+  backupSchedules?: VolumeMount["backupSchedules"];
 }
 
 export interface BucketNode extends GraphResourceBase {
