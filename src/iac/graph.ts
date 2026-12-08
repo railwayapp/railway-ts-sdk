@@ -80,9 +80,9 @@ export interface DatabaseNode extends Omit<ServiceNode, "address" | "id" | "type
   type: "database";
   kind: "database";
   engine: "postgres" | "mysql" | "redis" | "mongo" | "private";
-  image: string;
+  /** The database's template; `source.image` is set only when the config declares an image. */
+  source: SourceConfig;
   output: string;
-  defaultMountPath?: string;
   volume?: {
     sizeMB?: number | null;
     region?: string | null;

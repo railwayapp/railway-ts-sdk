@@ -17,9 +17,12 @@ import {
   group,
   image,
   indexGraph,
+  mongo,
+  mysql,
   postgres,
   preserve,
   project,
+  redis,
   ref,
   resourceAddress,
   service,
@@ -204,7 +207,7 @@ describe("Railway IaC authoring", () => {
     expect(JSON.parse(JSON.stringify(node)).deploy.preDeployTimeoutSeconds).toBe(600);
   });
 
-  it("builds database nodes with engine defaults", () => {
+  it("builds database nodes that name their template", () => {
     const db = postgres("db", { region: "eu-west1" });
 
     expect(db).toMatchObject({
@@ -212,8 +215,21 @@ describe("Railway IaC authoring", () => {
       type: "database",
       engine: "postgres",
       output: "DATABASE_URL",
-      defaultMountPath: "/var/lib/postgresql/data",
+      source: { type: "template", template: "postgres" },
       deploy: { multiRegionConfig: { "eu-west1": { numReplicas: 1 } } },
+    });
+    // The template owns the image and the mount path; the node carries
+    // neither unless the config declares an image.
+    for (const node of [db, mysql("sql"), redis("cache"), mongo("docs")]) {
+      const json = JSON.parse(JSON.stringify(node));
+      expect(json.source).toEqual({ type: "template", template: node.engine });
+      expect(json).not.toHaveProperty("image");
+      expect(json).not.toHaveProperty("defaultMountPath");
+    }
+    expect(mysql("sql", { image: "mysql:9" }).source).toEqual({
+      type: "template",
+      template: "mysql",
+      image: "mysql:9",
     });
     expect(postgres("db", { volume: { sizeMB: 50000, region: "eu-west1" } }).volume).toEqual({
       sizeMB: 50000,

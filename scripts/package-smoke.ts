@@ -109,7 +109,7 @@ export async function run(sandbox: Sandbox, signal: AbortSignal): Promise<ExecRe
     runnerResponse.ok !== false ||
     runnerResponse.command !== "apply" ||
     runnerResponse.diagnostics?.[0]?.severity !== "error" ||
-    !runnerResponse.diagnostics[0].message?.includes("Railway CLI 5.42.1 or newer")
+    !runnerResponse.diagnostics[0].message?.includes("Railway CLI 5.79.0 or newer")
   ) {
     throw new Error(`Unexpected legacy IaC runner response: ${legacyRunner.stdout}`);
   }
@@ -142,14 +142,14 @@ export async function run(sandbox: Sandbox, signal: AbortSignal): Promise<ExecRe
     {
       cwd: tempDir,
       encoding: "utf8",
-      env: { ...process.env, _: fakeCli, FAKE_RAILWAY_VERSION: "5.42.0" },
+      env: { ...process.env, _: fakeCli, FAKE_RAILWAY_VERSION: "5.78.0" },
     },
   );
   if (
     unsupportedCli.status === 0 ||
-    !unsupportedCli.stderr.includes("Railway CLI 5.42.1 or newer")
+    !unsupportedCli.stderr.includes("Railway CLI 5.79.0 or newer")
   ) {
-    throw new Error(`Expected CLI 5.42.0 to fail the IaC SDK guard: ${unsupportedCli.stderr}`);
+    throw new Error(`Expected CLI 5.78.0 to fail the IaC SDK guard: ${unsupportedCli.stderr}`);
   }
 
   const supportedCli = spawnSync(
@@ -164,11 +164,11 @@ export async function run(sandbox: Sandbox, signal: AbortSignal): Promise<ExecRe
     {
       cwd: tempDir,
       encoding: "utf8",
-      env: { ...process.env, _: fakeCli, FAKE_RAILWAY_VERSION: "5.42.1" },
+      env: { ...process.env, _: fakeCli, FAKE_RAILWAY_VERSION: "5.79.0" },
     },
   );
   if (supportedCli.status !== 0) {
-    throw new Error(`Expected CLI 5.42.1 to pass the IaC SDK guard: ${supportedCli.stderr}`);
+    throw new Error(`Expected CLI 5.79.0 to pass the IaC SDK guard: ${supportedCli.stderr}`);
   }
 } finally {
   if (tarballPath) rmSync(tarballPath, { force: true });

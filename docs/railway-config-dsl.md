@@ -546,47 +546,34 @@ const sql = mysql("mysql");
 const documents = mongo("mongo");
 ```
 
-### `postgres(name)`
-
-Default product intent:
+A database is its Railway template. The template holds the image, the mount path, the start command and the variables, so a database created from the config is the same one the dashboard creates. The helpers send the template's name and nothing the template already says.
 
 ```ts
-postgres(name: string)
+postgres(name: string, config?: DatabaseConfig)
+redis(name: string, config?: DatabaseConfig)
+mysql(name: string, config?: DatabaseConfig)
+mongo(name: string, config?: DatabaseConfig)
 ```
 
-- engine: `postgres`
-- image: `ghcr.io/railwayapp-templates/postgres-ssl:18`
-- primary output: `DATABASE_URL`
-- default mount path: `/var/lib/postgresql/data`
+| Helper | Template | Primary output |
+|---|---|---|
+| `postgres` | `postgres` | `DATABASE_URL` |
+| `redis` | `redis` | `REDIS_URL` |
+| `mysql` | `mysql` | `MYSQL_URL` |
+| `mongo` | `mongo` | `MONGO_URL` |
 
-### `redis(name)`
+`DatabaseConfig`:
 
-- engine: `redis`
-- image: `railwayapp/redis:8.2`
-- primary output: `REDIS_URL`
-- default mount path: `/bitnami`
-
-### `mysql(name)`
-
-- engine: `mysql`
-- image: `mysql:9`
-- primary output: `MYSQL_URL`
-- default mount path: `/var/lib/mysql`
-
-### `mongo(name)`
-
-- engine: `mongo`
-- image: `mongo:8`
-- primary output: `MONGO_URL`
-- default mount path: `/data/db`
+- `region`: where the database runs.
+- `volume`: size, region and alerts of the data volume.
+- `image`: the image to run instead of the template's. Leave it out to follow the template. Declare it to pin a database to a version, for example `mysql("sql", { image: "mysql:9" })`. A database that already runs keeps its image unless the config declares another one.
 
 ### `database(name, engine, options)`
 
 ```ts
-database(name: string, engine: "postgres" | "mysql" | "redis" | "mongo" | "private", options: {
-  image: string;
+database(name: string, engine: "postgres" | "mysql" | "redis" | "mongo" | "private", options?: {
+  image?: string;
   output?: string;
-  defaultMountPath?: string;
 })
 ```
 

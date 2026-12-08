@@ -332,35 +332,42 @@ export interface DatabaseVolumeConfig {
 
 export interface DatabaseConfig {
   region?: string;
+  /** Image to run instead of the one the database's Railway template ships. Leave it out to follow the template. */
+  image?: string;
   /** Data volume owned by the database helper. Do not also declare volume() or volumeAttachments. */
   volume?: DatabaseVolumeConfig;
 }
 
 export function postgres(name: string, config: DatabaseConfig = {}): ReferencableDatabaseNode<"postgres"> {
-  return database(name, "postgres", {
-    image: "ghcr.io/railwayapp-templates/postgres-ssl:18",
-    output: "DATABASE_URL",
-    defaultMountPath: "/var/lib/postgresql/data",
-    ...config,
-  });
+  return database(name, "postgres", { output: "DATABASE_URL", ...config });
 }
 
 export function mysql(name: string, config: DatabaseConfig = {}): ReferencableDatabaseNode<"mysql"> {
-  return database(name, "mysql", { image: "mysql:9", output: "MYSQL_URL", defaultMountPath: "/var/lib/mysql", ...config });
+  return database(name, "mysql", { output: "MYSQL_URL", ...config });
 }
 
 export function redis(name: string, config: DatabaseConfig = {}): ReferencableDatabaseNode<"redis"> {
-  return database(name, "redis", { image: "railwayapp/redis:8.2", output: "REDIS_URL", defaultMountPath: "/bitnami", ...config });
+  return database(name, "redis", { output: "REDIS_URL", ...config });
 }
 
 export function mongo(name: string, config: DatabaseConfig = {}): ReferencableDatabaseNode<"mongo"> {
-  return database(name, "mongo", { image: "mongo:8", output: "MONGO_URL", defaultMountPath: "/data/db", ...config });
+  return database(name, "mongo", { output: "MONGO_URL", ...config });
 }
 
+// A database is its Railway template: the template holds the image, mount
+// path, start command and variables, and they change there, not here. The
+// node only names the template, plus the image when the file declares one.
 export function database<E extends DatabaseNode["engine"]>(
   name: string,
   engine: E,
-  options: { image: string; output?: string; defaultMountPath?: string; region?: string; volume?: DatabaseVolumeConfig },
+  options: {
+    image?: string;
+    output?: string;
+    /** @deprecated The mount path comes from the database's template. Ignored. */
+    defaultMountPath?: string;
+    region?: string;
+    volume?: DatabaseVolumeConfig;
+  } = {},
 ): ReferencableDatabaseNode<E> {
   const output = options.output ?? "DATABASE_URL";
   const node = {
@@ -369,10 +376,8 @@ export function database<E extends DatabaseNode["engine"]>(
     kind: "database",
     engine,
     name,
-    image: options.image,
     output,
-    defaultMountPath: options.defaultMountPath,
-    source: image(options.image),
+    source: template(engine, options.image ? { image: options.image } : {}),
     ...(options.region ? { deploy: { multiRegionConfig: { [options.region]: { numReplicas: 1 } } } } : {}),
     ...(options.volume ? { volume: options.volume } : {}),
   } as DatabaseNode;

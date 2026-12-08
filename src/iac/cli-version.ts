@@ -17,7 +17,7 @@ export function assertMinimumIacCliVersion(): void {
   }
 
   const version = output.match(/\b(\d+)\.(\d+)\.(\d+)\b/);
-  if (!version || compareVersions(version.slice(1).map(Number), [5, 42, 1]) < 0) {
+  if (!version || compareVersions(version.slice(1).map(Number), [5, 79, 0]) < 0) {
     throw new Error(MINIMUM_IAC_CLI_MESSAGE);
   }
 }
