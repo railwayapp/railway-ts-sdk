@@ -192,10 +192,26 @@ service.
 ### `template(templateName, options?)`
 
 ```ts
-template(templateName: string, options?: Record<string, unknown>)
+template(templateName: string, options?: { image?: string })
 ```
 
-Template source is available in the DSL but still product-specific and not the main v0 path.
+A service whose source is a template is deployed from that template. Railway gives it what the template holds: the image, the start command, the variables and the volume. The config states only what it changes.
+
+```ts
+service("search", { source: template("<template code>") });
+
+service("search", {
+  source: template("<template code>", { image: "example/search:2" }),
+  env: { SEARCH_THREADS: "4" },
+});
+```
+
+- `templateName` is the template's code, the last part of its `railway.com/deploy/<code>` link.
+- At creation the template is deployed under the service's name. The `image`, the variables and the region the config declares are applied on top of it.
+- Afterwards only what the config states is compared with Railway. A variable, a deploy setting or a volume the template set is left alone unless the config names it. Set a variable to `null` to remove it.
+- A template that deploys more than one service cannot be a single `service()` yet. The plan refuses it.
+
+The [database helpers](#databases) are this source with the template named for you: `postgres("db")` is the `postgres` template.
 
 ### `empty()`
 

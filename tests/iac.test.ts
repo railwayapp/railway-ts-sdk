@@ -238,6 +238,24 @@ describe("Railway IaC authoring", () => {
     expect(db.volumeAttachments).toBeUndefined();
   });
 
+  it("builds a service from any template the same way the database helpers do", () => {
+    const search = service("search", {
+      source: template("search-engine", { image: "example/search:2" }),
+      env: { SEARCH_THREADS: "4" },
+    });
+
+    expect(JSON.parse(JSON.stringify(search))).toEqual({
+      address: "service.search",
+      type: "service",
+      kind: "template",
+      name: "search",
+      source: { type: "template", template: "search-engine", image: "example/search:2" },
+      variables: { SEARCH_THREADS: { type: "literal", value: "4" } },
+    });
+    // Nothing in a database node says more about its template than this.
+    expect(service("cache", { source: template("redis") }).source).toEqual(redis("cache").source);
+  });
+
   it("turns volume mounts into attachments", () => {
     const data = volume("web-data", { region: "us-west2", sizeMB: 1024 });
     const node = service("web", { volumeMounts: { "/data": data } });
