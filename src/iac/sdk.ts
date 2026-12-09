@@ -350,7 +350,7 @@ export function mysql(name: string, config: DatabaseConfig = {}): ReferencableDa
 }
 
 export function redis(name: string, config: DatabaseConfig = {}): ReferencableDatabaseNode<"redis"> {
-  return database(name, "redis", { image: "railwayapp/redis:8.2", output: "REDIS_URL", defaultMountPath: "/bitnami", ...config });
+  return database(name, "redis", { image: "redis:8.2", output: "REDIS_URL", defaultMountPath: "/bitnami", ...config });
 }
 
 export function mongo(name: string, config: DatabaseConfig = {}): ReferencableDatabaseNode<"mongo"> {
