@@ -1,4 +1,4 @@
-import { execFileSync, type ExecFileSyncOptionsWithStringEncoding } from "node:child_process";
+import { execFileSync, execSync, type ExecFileSyncOptionsWithStringEncoding } from "node:child_process";
 import process from "node:process";
 import { MINIMUM_IAC_CLI_MESSAGE } from "./compatibility.js";
 
@@ -32,8 +32,8 @@ function readCliVersionOutput(executable: string): string {
       throw error;
     }
 
-    const command = executable.includes(" ") ? `"${executable}"` : executable;
-    return execFileSync(command, ["--version"], { ...options, shell: true });
+    // npm installs a .cmd shim, which Node only runs through a shell.
+    return execSync(`"${executable.replace(/"/g, "")}" --version`, { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
   }
 }
 
