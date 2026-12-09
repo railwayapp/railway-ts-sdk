@@ -345,8 +345,10 @@ export function postgres(name: string, config: DatabaseConfig = {}): Referencabl
   });
 }
 
+// No image: the MySQL template has run more than one major (9, now 8), so any default here
+// plans a version change on databases created under the other one.
 export function mysql(name: string, config: DatabaseConfig = {}): ReferencableDatabaseNode<"mysql"> {
-  return database(name, "mysql", { image: "mysql:9", output: "MYSQL_URL", defaultMountPath: "/var/lib/mysql", ...config });
+  return database(name, "mysql", { output: "MYSQL_URL", defaultMountPath: "/var/lib/mysql", ...config });
 }
 
 export function redis(name: string, config: DatabaseConfig = {}): ReferencableDatabaseNode<"redis"> {
@@ -360,7 +362,7 @@ export function mongo(name: string, config: DatabaseConfig = {}): ReferencableDa
 export function database<E extends DatabaseNode["engine"]>(
   name: string,
   engine: E,
-  options: { image: string; output?: string; defaultMountPath?: string; region?: string; volume?: DatabaseVolumeConfig },
+  options: { image?: string; output?: string; defaultMountPath?: string; region?: string; volume?: DatabaseVolumeConfig },
 ): ReferencableDatabaseNode<E> {
   const output = options.output ?? "DATABASE_URL";
   const node = {
@@ -369,10 +371,11 @@ export function database<E extends DatabaseNode["engine"]>(
     kind: "database",
     engine,
     name,
-    image: options.image,
     output,
     defaultMountPath: options.defaultMountPath,
-    source: image(options.image),
+    // Without an image the node states no source: Railway deploys the engine's template image
+    // on create, and a plan leaves the running image alone.
+    ...(options.image ? { image: options.image, source: image(options.image) } : {}),
     ...(options.region ? { deploy: { multiRegionConfig: { [options.region]: { numReplicas: 1 } } } } : {}),
     ...(options.volume ? { volume: options.volume } : {}),
   } as DatabaseNode;

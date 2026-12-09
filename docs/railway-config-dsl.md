@@ -595,7 +595,7 @@ postgres(name: string)
 ### `mysql(name)`
 
 - engine: `mysql`
-- image: `mysql:9`
+- image: none. A new database gets the MySQL template's image, and a plan never proposes a version change on one that is already running. To pin a version, use `database(name, "mysql", { image: "mysql:9", output: "MYSQL_URL", defaultMountPath: "/var/lib/mysql" })`.
 - primary output: `MYSQL_URL`
 - default mount path: `/var/lib/mysql`
 

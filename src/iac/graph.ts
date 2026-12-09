@@ -80,7 +80,8 @@ export interface DatabaseNode extends Omit<ServiceNode, "address" | "id" | "type
   type: "database";
   kind: "database";
   engine: "postgres" | "mysql" | "redis" | "mongo" | "private";
-  image: string;
+  /** Absent when the helper states no image; the engine's template then picks it. */
+  image?: string;
   output: string;
   defaultMountPath?: string;
   volume?: {

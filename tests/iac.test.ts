@@ -10,6 +10,7 @@ import {
   RAILWAY_GRAPH_VERSION,
   bucket,
   createRailwayContext,
+  database,
   defineRailway,
   empty,
   fn,
@@ -17,6 +18,7 @@ import {
   group,
   image,
   indexGraph,
+  mysql,
   postgres,
   preserve,
   project,
@@ -248,6 +250,24 @@ describe("Railway IaC authoring", () => {
       region: "eu-west1",
     });
     expect(db.volumeAttachments).toBeUndefined();
+  });
+
+  it("mysql() states no image, so the template picks it and a plan leaves a running one alone", () => {
+    const sql = mysql("mysql", { region: "eu-west1" });
+
+    expect(sql).toMatchObject({ address: "database.mysql", engine: "mysql", output: "MYSQL_URL", defaultMountPath: "/var/lib/mysql" });
+    expect("image" in sql).toBe(false);
+    expect("source" in sql).toBe(false);
+    expect(JSON.parse(JSON.stringify(sql))).not.toHaveProperty("source");
+    expect(sql.env.MYSQL_URL).toBeDefined();
+  });
+
+  it("database() carries an image only when one is given", () => {
+    const pinned = database("mysql", "mysql", { image: "mysql:9", output: "MYSQL_URL" });
+
+    expect(pinned.image).toBe("mysql:9");
+    expect(pinned.source).toEqual({ type: "image", image: "mysql:9" });
+    expect(postgres("db").source).toEqual({ type: "image", image: "ghcr.io/railwayapp-templates/postgres-ssl:18" });
   });
 
   it("turns volume mounts into attachments", () => {
