@@ -29,7 +29,7 @@ export default defineRailway(() => {
           NODE_ENV: "production",
           DATABASE_URL: db.env.DATABASE_URL,
           S3_BUCKET: "uploads",
-          SESSION_SECRET: { generator: "secret(32)", isSealed: true },
+          SESSION_SECRET: { generator: "${{secret(32)}}", isSealed: true },
         },
       }),
     ],
