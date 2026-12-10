@@ -247,6 +247,9 @@ describe("Railway IaC authoring", () => {
       sizeMB: 50000,
       region: "eu-west1",
     });
+    expect(postgres("db", { volume: { backupSchedules: ["DAILY", "WEEKLY"] } }).volume).toEqual({
+      backupSchedules: ["DAILY", "WEEKLY"],
+    });
     expect(db.volumeAttachments).toBeUndefined();
   });
 
