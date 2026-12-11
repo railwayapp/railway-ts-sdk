@@ -17,7 +17,7 @@ import {
   type UnconfirmedStartError,
 } from "../core/exec-ws-client.js";
 import { ExecInterruptedError } from "./errors.js";
-import { loginShellCommand } from "./shell.js";
+import { sandboxShellCommand } from "./shell.js";
 import type { ShellTokens } from "./shell-token.js";
 import type {
   ExecOptions,
@@ -753,7 +753,7 @@ function execParameters(
     ...(options.signal ? { signal: options.signal } : {}),
     ...(typeof target === "string"
       ? {
-          command: loginShellCommand(target),
+          command: sandboxShellCommand(target),
           ...(options.ephemeral ? { ephemeral: true } : {}),
           // A retry resends the whole init: the first attempt creates the
           // session if it never arrived, and a later one reattaches to it.

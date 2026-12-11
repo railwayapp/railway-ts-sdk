@@ -122,6 +122,28 @@ export class SandboxEngine {
     const input: RailwaySandboxCreateMutationVariables["input"] = {
       environmentId: this.#config.environmentId,
     };
+    const image = options.image?.trim();
+    if (options.image !== undefined && !image) {
+      throw new TypeError("`image` must be a non-empty image reference.");
+    }
+    if (options.registryCredentials !== undefined && image === undefined) {
+      throw new TypeError("`registryCredentials` can only be used with `image`.");
+    }
+    if (image !== undefined && isRailwayRegistryImage(image)) {
+      throw new TypeError(
+        `Images from Railway's registry cannot boot a sandbox ("${image}"). Use an image from an external registry.`,
+      );
+    }
+    if (image !== undefined && template !== undefined) {
+      throw new TypeError("`image` cannot be combined with a template or checkpoint.");
+    }
+    if (image !== undefined) {
+      input.image = image;
+      if (options.registryCredentials !== undefined) {
+        const { username, password } = options.registryCredentials;
+        input.registryCredentials = { username, password };
+      }
+    }
     if (template !== undefined) {
       // For a compiled recipe, echo its build-time variables so the backend
       // hash matches the built snapshot and forks from it.
@@ -176,7 +198,7 @@ export class SandboxEngine {
       `created sandbox ${data.sandboxCreate.id} status=${data.sandboxCreate.status}`,
     );
 
-    return this.#waitForRunning(data.sandboxCreate);
+    return this.#waitForRunning(data.sandboxCreate, input.image ?? undefined);
   }
 
   async buildTemplate(
@@ -377,10 +399,15 @@ export class SandboxEngine {
     });
   }
 
-  async #waitForRunning(created: SandboxInfo): Promise<SandboxInfo> {
+  async #waitForRunning(created: SandboxInfo, image?: string): Promise<SandboxInfo> {
     if (created.status === "RUNNING") return created;
     if (isSandboxTerminal(created.status)) {
-      throw new SandboxFailedError({ id: created.id, status: created.status });
+      throw new SandboxFailedError({
+        id: created.id,
+        status: created.status,
+        image,
+        reason: created.failureReason,
+      });
     }
 
     return waitForRunning(
@@ -399,7 +426,7 @@ export class SandboxEngine {
             return info;
           }
           if (isSandboxTerminal(info.status)) {
-            throw new SandboxFailedError({ id, status: info.status });
+            throw new SandboxFailedError({ id, status: info.status, image, reason: info.failureReason });
           }
           if (Date.now() - startedAt >= READINESS_TIMEOUT_MS) {
             throw new SandboxTimeoutError({
@@ -627,6 +654,7 @@ function creationKind(
   input: RailwaySandboxCreateMutationVariables["input"],
 ): string {
   if (input.sourceSandboxId) return "fork";
+  if (input.image) return "create-from-image";
   if (input.template?.name) return "create-from-checkpoint";
   if (input.template) return "create-from-template";
   return "create";
@@ -655,6 +683,8 @@ function creationLine(
   }
   if (input.sourceSandboxId) parts.push(`source=${input.sourceSandboxId}`);
   if (input.template?.name) parts.push(`checkpoint="${input.template.name}"`);
+  if (input.image) parts.push(`image=${input.image}`);
+  if (input.registryCredentials) parts.push("registryCredentials=set");
   return parts.join(" ");
 }
 
@@ -699,4 +729,12 @@ function toSessionInfo(node: RailwaySandboxSessionFieldsFragment): SandboxSessio
     foregroundActive: node.foregroundActive ?? null,
     createdAt: node.createdAt ?? null,
   };
+}
+
+/** Railway's own registry hosts, which the platform refuses as a sandbox image. A port names the same host. */
+function isRailwayRegistryImage(image: string): boolean {
+  const first = image.split("/")[0] ?? "";
+  if (!image.includes("/") || !(first.includes(".") || first.includes(":"))) return false;
+  const host = first.toLowerCase().replace(/:\d+$/, "");
+  return host.endsWith(".railway-registry.com") || host.endsWith(".rlwy.net");
 }

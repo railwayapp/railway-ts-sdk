@@ -14,6 +14,7 @@ export type { SandboxTemplate } from "./template.js";
 export type {
   CheckpointOptions,
   ConnectOptions,
+  CreateFromSourceOptions,
   CreateOptions,
   ExecHttpOptions,
   ExecHttpResult,
@@ -29,8 +30,10 @@ export type {
   FileWriteOptions,
   ForkOptions,
   ListOptions,
+  RegistryCredentials,
   SandboxCheckpointInfo,
   SandboxDomain,
+  SandboxFailureReason,
   SandboxFileEntry,
   SandboxInfo,
   SandboxNetworkIsolation,
