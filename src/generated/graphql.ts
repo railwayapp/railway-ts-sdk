@@ -13,55 +13,28 @@ export type Scalars = {
   Boolean: { input: boolean; output: boolean; }
   Int: { input: number; output: number; }
   Float: { input: number; output: number; }
-  /** The `BigInt` scalar type represents non-fractional signed whole numeric values. */
   BigInt: { input: string; output: string; }
   CanvasConfig: { input: any; output: any; }
-  /** A date-time string at UTC, such as 2007-12-03T10:15:30Z, compliant with the `date-time` format outlined in section 5.6 of the RFC 3339 profile of the ISO 8601 standard for representation of dates and times using the Gregorian calendar. */
   DateTime: { input: string; output: string; }
   DeploymentDiagnosis: { input: any; output: any; }
   DeploymentMeta: { input: any; output: any; }
   DisplayConfig: { input: any; output: any; }
-  /**
-   *
-   * EnvironmentConfig is a custom scalar type that represents the serializedConfig for an environment.
-   * JSON Schema: https://backboard.railway.com/schema/environment.schema.json
-   *
-   */
   EnvironmentConfig: { input: any; output: any; }
-  /** EnvironmentVariables is a custom scalar type that represents a map of environment variables. */
   EnvironmentVariables: { input: any; output: any; }
-  /** The `JSON` scalar type represents JSON values as specified by [ECMA-404](http://www.ecma-international.org/publications/files/ECMA-ST/ECMA-404.pdf). */
   JSON: { input: unknown; output: unknown; }
   NotificationChannelConfig: { input: any; output: any; }
   NotificationPayload: { input: any; output: any; }
   RailpackInfo: { input: any; output: any; }
-  /**
-   *
-   * SerializedTemplateConfig is a custom scalar type that represents the serializedConfig for a template.
-   * JSON Schema: https://backboard.railway.com/schema/template.schema.json
-   *
-   */
   SerializedTemplateConfig: { input: any; output: any; }
   ServiceInstanceLimit: { input: any; output: any; }
   SkippedResourceIds: { input: any; output: any; }
   SpendCommitmentFeatureId: { input: any; output: any; }
   SubscriptionPlanLimit: { input: any; output: any; }
-  /**
-   *
-   * Support Health Metrics for Template Support Bonus Calculation..
-   * Contains metrics calculated from community support thread performance:
-   * - solved: Percentage (0-100) of solved threads
-   * - csat: Percentage (0-100) of threads with positive customer satisfaction
-   * - aggregateHealth: Average of solved and csat when both available, otherwise just solved percentage
-   * Templates with aggregateHealth >= 80 qualify for support bonus (additional 10% kickback).
-   *
-   */
   SupportHealthMetrics: { input: any; output: any; }
   TemplateConfig: { input: any; output: any; }
   TemplateMetadata: { input: any; output: any; }
   TemplateServiceConfig: { input: any; output: any; }
   TemplateVolume: { input: any; output: any; }
-  /** The `Upload` scalar type represents a file upload. */
   Upload: { input: any; output: any; }
 };
 
@@ -8480,10 +8453,12 @@ export type Sandbox = {
   /** Railway-provided public HTTP domains whose routes have been published. */
   domains: Array<SandboxDomain>;
   environmentId: Scalars['String']['output'];
+  /** Why the sandbox failed. Null unless it failed; an image pull failure stays reported after the sandbox is destroyed. */
   failureReason?: Maybe<SandboxFailureReason>;
   id: Scalars['ID']['output'];
   /** Minutes of inactivity before the sandbox is destroyed. 0 means it never idles out; null means unknown, including for a destroyed sandbox. */
   idleTimeoutMinutes?: Maybe<Scalars['Int']['output']>;
+  /** The external registry image the sandbox booted from, as given at create (lowercased). Forks and checkpoint restores of it report null. Null for any other boot source. */
   image?: Maybe<Scalars['String']['output']>;
   networkIsolation: SandboxNetworkIsolation;
   /** Hostname on the environment's private network, e.g. <name>.railway.internal, reachable on any port from services in that environment. Null when the VM is isolated or its private endpoint isn't registered yet. */
@@ -8552,14 +8527,23 @@ export type SandboxExecResult = {
   truncated: Scalars['Boolean']['output'];
 };
 
+/** Why a sandbox failed. */
 export type SandboxFailureReason =
+  /** The image could not be unpacked. */
   | 'IMAGE_BAD_IMAGE'
+  /** The credentials cannot pull this image. */
   | 'IMAGE_FORBIDDEN'
+  /** The image reference is invalid. */
   | 'IMAGE_INVALID'
+  /** The image or tag does not exist. */
   | 'IMAGE_NOT_FOUND'
+  /** The image is larger than allowed. */
   | 'IMAGE_TOO_LARGE'
+  /** The registry needs credentials, or rejected the ones given. */
   | 'IMAGE_UNAUTHORIZED'
+  /** The image is in a format or for a platform sandboxes cannot run. */
   | 'IMAGE_UNSUPPORTED'
+  /** Any other failure. */
   | 'UNKNOWN';
 
 /** Controls a sandbox's access to the environment's private network. */

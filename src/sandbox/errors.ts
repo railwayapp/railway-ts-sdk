@@ -73,7 +73,8 @@ function failureDetail(image: string | undefined, reason: SandboxFailureReason |
     case "IMAGE_NOT_FOUND":
       return ` Image ${ref} was not found: check the name and tag.`;
     case "IMAGE_UNAUTHORIZED":
-      return ` The registry needs credentials to pull ${ref}, or rejected the ones given: pass or check \`registryCredentials\`.`;
+      // Docker Hub and GHCR answer this way for a repository that does not exist, too.
+      return ` The registry refused to pull ${ref}: check the name, or, for a private image, pass or check \`registryCredentials\`.`;
     case "IMAGE_FORBIDDEN":
       return ` The registry credentials cannot pull ${ref}.`;
     case "IMAGE_UNSUPPORTED":

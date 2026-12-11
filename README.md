@@ -372,7 +372,9 @@ try {
 ```
 
 Reasons: `IMAGE_NOT_FOUND`, `IMAGE_UNAUTHORIZED`, `IMAGE_FORBIDDEN`, `IMAGE_UNSUPPORTED`,
-`IMAGE_TOO_LARGE`, `IMAGE_INVALID`, `IMAGE_BAD_IMAGE`, or `UNKNOWN`. A sandbox also
+`IMAGE_TOO_LARGE`, `IMAGE_INVALID`, `IMAGE_BAD_IMAGE`, or `UNKNOWN`. Registries such as
+Docker Hub and GHCR report a repository that doesn't exist as `IMAGE_UNAUTHORIZED`, since it
+could be private; a missing tag on a real repository is `IMAGE_NOT_FOUND`. A sandbox also
 exposes `sandbox.failureReason`. Images without bash (alpine) work; images with no
 `/bin/sh` (distroless, scratch) cannot run commands.
 
