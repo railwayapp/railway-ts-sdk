@@ -1,5 +1,5 @@
 import { RailwayConnectionError, RailwayError } from "../core/errors.js";
-import type { SandboxStatus } from "./types.js";
+import type { SandboxFailureReason, SandboxStatus } from "./types.js";
 
 /** The exec transport failed before a valid remote exit; retained output may be incomplete. */
 export class ExecInterruptedError extends RailwayConnectionError {
@@ -45,13 +45,49 @@ export class SandboxNotFoundError extends RailwayError {
 export class SandboxFailedError extends RailwayError {
   readonly id: string;
   readonly status: SandboxStatus;
+  /** The external image the sandbox was booting from, when it had one. */
+  readonly image?: string;
+  /** Why it failed, when the platform reports it (e.g. `IMAGE_NOT_FOUND`). */
+  readonly reason?: SandboxFailureReason;
 
-  constructor(args: { id: string; status: SandboxStatus }) {
+  constructor(args: {
+    id: string;
+    status: SandboxStatus;
+    image?: string | undefined;
+    reason?: SandboxFailureReason | null | undefined;
+  }) {
     super(
-      `Sandbox "${args.id}" entered terminal state "${args.status}" before becoming ready.`,
+      `Sandbox "${args.id}" entered terminal state "${args.status}" before becoming ready.` +
+        failureDetail(args.image, args.reason ?? undefined),
     );
     this.id = args.id;
     this.status = args.status;
+    if (args.image) this.image = args.image;
+    if (args.reason) this.reason = args.reason;
+  }
+}
+
+function failureDetail(image: string | undefined, reason: SandboxFailureReason | undefined): string {
+  const ref = `"${image ?? "the image"}"`;
+  switch (reason) {
+    case "IMAGE_NOT_FOUND":
+      return ` Image ${ref} was not found: check the name and tag.`;
+    case "IMAGE_UNAUTHORIZED":
+      return ` The registry needs credentials to pull ${ref}, or rejected the ones given: pass or check \`registryCredentials\`.`;
+    case "IMAGE_FORBIDDEN":
+      return ` The registry credentials cannot pull ${ref}.`;
+    case "IMAGE_UNSUPPORTED":
+      return ` Image ${ref} is in a format or for a platform sandboxes cannot run.`;
+    case "IMAGE_TOO_LARGE":
+      return ` Image ${ref} is larger than sandboxes allow.`;
+    case "IMAGE_INVALID":
+      return ` ${ref} is not a valid image reference.`;
+    case "IMAGE_BAD_IMAGE":
+      return ` Image ${ref} could not be unpacked.`;
+    default:
+      return image
+        ? ` It was booting from image ${ref}: check that the reference exists and, for a private image, the registry credentials.`
+        : "";
   }
 }
 

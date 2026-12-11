@@ -14,6 +14,7 @@ import type { SandboxFiles } from "./files.js";
 import type {
   CheckpointOptions,
   ConnectOptions,
+  CreateFromSourceOptions,
   CreateOptions,
   ExecHttpOptions,
   ExecHttpResult,
@@ -25,6 +26,7 @@ import type {
   ListOptions,
   SandboxCheckpointInfo,
   SandboxDomain,
+  SandboxFailureReason,
   SandboxInfo,
   SandboxNetworkIsolation,
   SandboxSessionInfo,
@@ -82,16 +84,29 @@ export class Sandbox implements AsyncDisposable {
     return this.#info.createdAt;
   }
 
+  /**
+   * The external registry image this sandbox booted from, as given at create
+   * (lowercased). Null for the base image, templates, checkpoints, and forks.
+   */
+  get image(): string | null {
+    return this.#info.image ?? null;
+  }
+
+  /** Why the sandbox failed (e.g. `IMAGE_NOT_FOUND`); null unless it failed. */
+  get failureReason(): SandboxFailureReason | null {
+    return this.#info.failureReason ?? null;
+  }
+
   /** Return a new immutable sandbox template. */
   static template(): SandboxTemplate {
     return createSandboxTemplate();
   }
 
   /** Boot from a saved checkpoint (one captured with `checkpoint`). */
-  static create(checkpointName: string, options?: CreateOptions): Promise<Sandbox>;
+  static create(checkpointName: string, options?: CreateFromSourceOptions): Promise<Sandbox>;
   static create(
     template: SandboxTemplate,
-    options?: CreateOptions,
+    options?: CreateFromSourceOptions,
   ): Promise<Sandbox>;
   static create(source: Sandbox, options?: ForkOptions): Promise<Sandbox>;
   static create(options?: CreateOptions): Promise<Sandbox>;
@@ -99,6 +114,14 @@ export class Sandbox implements AsyncDisposable {
     sourceOrOptions: string | SandboxTemplate | Sandbox | CreateOptions = {},
     maybeOptions: CreateOptions = {},
   ): Promise<Sandbox> {
+    if (
+      !isCreateOptions(sourceOrOptions) &&
+      (maybeOptions.image !== undefined || maybeOptions.registryCredentials !== undefined)
+    ) {
+      throw new TypeError(
+        "`image` boots a new sandbox; it cannot be combined with a checkpoint, template, or fork source.",
+      );
+    }
     if (typeof sourceOrOptions === "string") {
       const name = sourceOrOptions.trim();
       if (name === "") {
@@ -276,4 +299,10 @@ export class Sandbox implements AsyncDisposable {
   toJSON(): SandboxInfo {
     return { ...this.#info };
   }
+}
+
+function isCreateOptions(
+  value: string | SandboxTemplate | Sandbox | CreateOptions,
+): value is CreateOptions {
+  return typeof value !== "string" && !(value instanceof Sandbox) && !isSandboxTemplate(value);
 }

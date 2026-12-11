@@ -42,7 +42,7 @@ await sandbox.destroy();
 
 Sandboxes come from static factory methods:
 
-- `Sandbox.create(options?)`: provision a new sandbox.
+- `Sandbox.create(options?)`: provision a new sandbox, or boot one from a container image (see [Container images](#container-images)).
 - `Sandbox.create(template, options?)`: provision from a template (see [Templates](#templates)).
 - `Sandbox.create(source, options?)`: fork a running sandbox (see [Forking](#forking)).
 - `Sandbox.connect(id, options?)`: reattach to an existing sandbox by id.
@@ -75,6 +75,11 @@ const result = await sandbox.exec("pnpm test", {
 ```
 
 Both options apply to fresh execs only — reattaching by `sessionName` rejects them.
+`cwd` defaults to the image's `WORKDIR` for a sandbox booted from an `image`, else `/`.
+
+Commands run under bash when the image has it, else `sh`. It is not a login shell:
+`~/.profile` is read (skipped if it has a syntax error), so a tool an installer put on
+`PATH` there is found, but `/etc/profile`, `/etc/profile.d` and `~/.bash_profile` are not.
 
 Every exec runs over a WebSocket bridge to the sandbox, with separated
 stdout/stderr and a real exit code. Short commands resolve when they exit;
@@ -331,6 +336,45 @@ const fork = await sandbox.fork(); // same region as `sandbox`
 
 Region identifiers are strings validated by Railway, so the SDK does not keep a fixed
 region enum.
+
+## Container images
+
+Pass `image` to boot from an image in an external registry instead of Railway's sandbox
+base image. The image's `ENV` and `WORKDIR` apply, and forks and checkpoints keep them.
+
+```ts
+const sandbox = await Sandbox.create({ image: "python:3.12-slim" });
+await sandbox.exec("python --version");
+console.log(sandbox.image); // "python:3.12-slim"
+```
+
+A private image takes `registryCredentials` (Pro plan only):
+
+```ts
+const sandbox = await Sandbox.create({
+  image: "ghcr.io/acme/tools:1.4",
+  registryCredentials: { username: "bot", password: process.env.GHCR_TOKEN! },
+});
+```
+
+`image` cannot be combined with a template, checkpoint or fork, and images on Railway's
+own registry are refused. If the image cannot be pulled, `create` rejects with
+`SandboxFailedError`, whose `reason` says why:
+
+```ts
+try {
+  await Sandbox.create({ image: "ghcr.io/acme/private:1" });
+} catch (error) {
+  if (error instanceof SandboxFailedError && error.reason === "IMAGE_UNAUTHORIZED") {
+    // ask for registry credentials
+  }
+}
+```
+
+Reasons: `IMAGE_NOT_FOUND`, `IMAGE_UNAUTHORIZED`, `IMAGE_FORBIDDEN`, `IMAGE_UNSUPPORTED`,
+`IMAGE_TOO_LARGE`, `IMAGE_INVALID`, `IMAGE_BAD_IMAGE`, or `UNKNOWN`. A sandbox also
+exposes `sandbox.failureReason`. Images without bash (alpine) work; images with no
+`/bin/sh` (distroless, scratch) cannot run commands.
 
 ## Network isolation
 

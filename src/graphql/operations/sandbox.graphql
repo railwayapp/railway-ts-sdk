@@ -11,6 +11,8 @@ fragment RailwaySandboxFields on Sandbox {
   region
   idleTimeoutMinutes
   createdAt
+  image
+  failureReason
 }
 
 query RailwaySandbox($environmentId: String!, $id: String!) {
