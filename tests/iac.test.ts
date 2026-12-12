@@ -20,6 +20,7 @@ import {
   postgres,
   preserve,
   project,
+  redis,
   ref,
   resourceAddress,
   service,
@@ -248,6 +249,18 @@ describe("Railway IaC authoring", () => {
       region: "eu-west1",
     });
     expect(db.volumeAttachments).toBeUndefined();
+  });
+
+  it("redis() names the image and mount path of the Redis template", () => {
+    // The stock image reads its data at /data. /bitnami is where the Bitnami
+    // image keeps it, and that image is no longer the default.
+    expect(redis("cache")).toMatchObject({
+      engine: "redis",
+      image: "redis:8.2",
+      source: { type: "image", image: "redis:8.2" },
+      output: "REDIS_URL",
+      defaultMountPath: "/data",
+    });
   });
 
   it("turns volume mounts into attachments", () => {

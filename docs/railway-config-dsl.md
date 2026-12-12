@@ -588,9 +588,9 @@ postgres(name: string)
 ### `redis(name)`
 
 - engine: `redis`
-- image: `railwayapp/redis:8.2`
+- image: `redis:8.2`
 - primary output: `REDIS_URL`
-- default mount path: `/bitnami`
+- default mount path: `/data`
 
 ### `mysql(name)`
 
