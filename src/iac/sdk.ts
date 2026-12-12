@@ -328,6 +328,8 @@ export interface DatabaseVolumeConfig {
   region?: string;
   alerts?: VolumeConfig["alerts"];
   allowOnlineResize?: boolean;
+  /** Backup schedules of the data volume. */
+  backupSchedules?: NonNullable<VolumeMount["backupSchedules"]>;
 }
 
 export interface DatabaseConfig {
