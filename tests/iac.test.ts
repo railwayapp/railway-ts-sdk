@@ -29,6 +29,7 @@ import {
   volume,
   type RailwayGraph,
 } from "../src/iac/index.js";
+import type { BucketConfig } from "../src/iac/schema.js";
 
 // The `railway/iac` module is a thin authoring layer: it builds the plain
 // ProjectDefinition object the CLI evaluates (`railway config plan/apply`
@@ -299,6 +300,20 @@ describe("Railway IaC authoring", () => {
       name: "uploads",
       config: { region: "sjc" },
     });
+  });
+
+  it("carries a bucket's CORS and expiry rules through to its config", () => {
+    const config: BucketConfig = {
+      region: "iad",
+      corsRules: [
+        { origins: ["https://app.example.com"], methods: ["GET", "PUT"], maxAgeSeconds: 3600 },
+      ],
+      expiryRules: [{ prefix: "tmp/", days: 7 }],
+    };
+    expect(bucket("uploads", config).config).toEqual(config);
+    // An empty list is stated, and removes the rules; a list left out is not there at all.
+    expect(bucket("uploads", { corsRules: [] }).config).toEqual({ corsRules: [] });
+    expect(bucket("uploads", { region: "iad" }).config).not.toHaveProperty("expiryRules");
   });
 
   it("carries the tracing block through to the service node", () => {
