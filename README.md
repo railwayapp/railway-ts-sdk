@@ -568,7 +568,9 @@ The DSL in brief:
 - Sources: `github(repo)`, `image(ref)`, `template(name)`, `empty()`.
 - Variables: literals, typed references to another resource (`db.env.DATABASE_URL`),
   shared variables (`ctx.shared.NAME`), and `preserve()` to keep a value Railway already
-  holds.
+  holds. References also work inside strings:
+  `` `http://${api.env.RAILWAY_PRIVATE_DOMAIN}:8080` `` becomes
+  `http://${{api.RAILWAY_PRIVATE_DOMAIN}}:8080`.
 - Per-environment logic via the context: `ctx.isEnvironment("production")`,
   `ctx.environment`.
 

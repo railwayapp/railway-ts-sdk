@@ -166,6 +166,25 @@ describe("Railway IaC authoring", () => {
     });
   });
 
+  it("renders references inside strings as Railway variable syntax", () => {
+    const api = service("api", {});
+    const db = postgres("Postgres");
+    const ctx = createRailwayContext({ environment: "production" });
+    const node = service("web", {
+      env: {
+        API_URL: `http://${api.env.RAILWAY_PRIVATE_DOMAIN}:8080`,
+        DSN: `${db.env.DATABASE_URL}?sslmode=require`,
+        KEY: `Bearer ${ctx.shared.API_KEY}`,
+      },
+    });
+
+    expect(node.variables).toEqual({
+      API_URL: { type: "literal", value: "http://${{api.RAILWAY_PRIVATE_DOMAIN}}:8080" },
+      DSN: { type: "literal", value: "${{Postgres.DATABASE_URL}}?sslmode=require" },
+      KEY: { type: "literal", value: "Bearer ${{shared.API_KEY}}" },
+    });
+  });
+
   it("resolves shared variables from the context", () => {
     const ctx = createRailwayContext({ environment: "production" });
 
