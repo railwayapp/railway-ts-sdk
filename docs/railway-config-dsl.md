@@ -632,6 +632,22 @@ const media = bucket("media", {
 
 Bucket regions are immutable after creation. Changing region for an existing bucket is rejected with a diagnostic.
 
+A bucket's CORS rules and expiry rules are whole lists:
+
+```ts
+const uploads = bucket("uploads", {
+  region: "iad",
+  corsRules: [
+    { origins: ["https://app.example.com"], methods: ["GET", "PUT"], maxAgeSeconds: 3600 },
+  ],
+  expiryRules: [{ prefix: "tmp/", days: 7 }],
+});
+```
+
+- `corsRules` lets pages on other websites call the bucket from a browser. Each rule needs `origins`, `methods` and `maxAgeSeconds`.
+- `expiryRules` deletes files a number of days after they were last changed. `prefix: ""` covers every file. At most 10 rules. A deleted file cannot be recovered.
+- A list you state replaces all of the bucket's rules of that kind, and `[]` removes them. A list you leave out is left as it is on Railway.
+
 ## Volumes
 
 ```ts
