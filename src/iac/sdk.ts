@@ -412,11 +412,19 @@ export function preserve(): VariableValue {
 }
 
 function variableReference(resource: ResourceNode, output: string): VariableValue {
-  return { type: "reference", resource: resource.address, output };
+  return interpolatable({ type: "reference", resource: resource.address, output }, `\${{${resource.name}.${output}}}`);
 }
 
 function sharedVariableReference(name: string): VariableValue {
-  return { type: "sharedReference", name };
+  return interpolatable({ type: "sharedReference", name }, `\${{shared.${name}}}`);
+}
+
+// Inside a template literal a reference becomes Railway's `${{service.VAR}}` syntax instead of "[object Object]".
+function interpolatable<T extends VariableValue>(value: T, railway: string): T {
+  const render = () => railway;
+  Object.defineProperty(value, "toString", { enumerable: false, value: render });
+  Object.defineProperty(value, Symbol.toPrimitive, { enumerable: false, value: render });
+  return value;
 }
 
 function createSharedVariableRefs(): SharedVariableRef {
