@@ -10,6 +10,7 @@ import {
   traceToSteps,
 } from "./resolver.js";
 import { fetchRegistrySignals } from "./graphql.js";
+import { notifyEvaluation } from "./observe.js";
 import type {
   Context,
   Evaluation,
@@ -79,6 +80,19 @@ class FlagsRegistry {
   }
 
   evaluate<T>(
+    name: string,
+    expected: SignalType | null,
+    ctx: Context | undefined,
+    fallback: T,
+    zero: T,
+    onConflict: ConflictReporter,
+  ): Evaluation<T> {
+    const out = this.#resolve(name, expected, ctx, fallback, zero, onConflict);
+    notifyEvaluation(name, this.#rulesets.get(name), out);
+    return out;
+  }
+
+  #resolve<T>(
     name: string,
     expected: SignalType | null,
     ctx: Context | undefined,

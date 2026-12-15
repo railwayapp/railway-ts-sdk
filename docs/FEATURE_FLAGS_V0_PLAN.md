@@ -103,6 +103,37 @@ const enabled = flags.get<boolean>("checkout.v2", {
 - `@openfeature/railway-provider` wrapping SDK eval
 - Maps `SignalEvaluationReason` → OpenFeature reason codes
 
+### Step 6 — Flags as an observability dimension (`railway/otel`)
+
+Every span, log line and metric point carries the flags that were live, as one
+`feature_flag` dimension, so any trace, log or metric query can be split by a flag:
+`spans{kind=server} rollup histogram(duration) by @feature_flag."checkout-v2" | p95`.
+
+```ts
+import { FeatureFlagSpanProcessor, flagScope, instrumentFlags, logFields } from "railway/otel";
+
+provider.addSpanProcessor(new FeatureFlagSpanProcessor());
+instrumentFlags();
+app.use((req, res, next) => flagScope(next)); // one scope per request
+
+flags.getBoolean("checkout-v2", { key: user.id }); // now on this span and every later one
+logger.info({ ...logFields(), msg: "checkout" }); // → @feature_flag."checkout-v2" on logs
+```
+
+- `@opentelemetry/api` is an optional peer; the main entry never imports it.
+- Core cost is one observer hook in `FlagsRegistry.evaluate` (`src/flags/observe.ts`).
+  The hook set lives on `globalThis`, so the separately bundled entry sees it.
+- Variants: bool → `on`/`off`, string → itself (64 chars), number → itself, JSON → `json`.
+  Never the targeting key. Unknown flags are not stamped; a fallback that ran is.
+- Caps: 32 flags per request. Metrics split only by flags with a percentage rule, at most 10:
+  `recordByFlag()` records one copy of the point per flag, labelled
+  `feature_flag.key`/`feature_flag.variant`, never one per combination. "Mid-rollout" is a
+  property of the flag, not of one evaluation's reason. Subjects outside the bucket get
+  `NO_MATCH`, but they are the control group, so they are split too.
+- Across services: `withFlags()` / `contextWithFlags(currentFlags())` put them in W3C baggage.
+  The span processor reads baggage, so a downstream service stamps them too.
+- Example: `mise run example:flags-otel` (`SEED=1` creates the flag).
+
 ## Architecture
 
 ```text
