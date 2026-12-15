@@ -339,26 +339,37 @@ export interface DatabaseConfig {
 }
 
 export function postgres(name: string, config: DatabaseConfig = {}): ReferencableDatabaseNode<"postgres"> {
-  return database(name, "postgres", {
-    image: "ghcr.io/railwayapp-templates/postgres-ssl:18",
-    output: "DATABASE_URL",
-    defaultMountPath: "/var/lib/postgresql/data",
-    ...config,
-  });
+  return withDefaultImage(
+    database(name, "postgres", {
+      image: "ghcr.io/railwayapp-templates/postgres-ssl:18",
+      output: "DATABASE_URL",
+      defaultMountPath: "/var/lib/postgresql/data",
+      ...config,
+    }),
+  );
 }
 
 export function mysql(name: string, config: DatabaseConfig = {}): ReferencableDatabaseNode<"mysql"> {
-  return database(name, "mysql", { image: "mysql:9", output: "MYSQL_URL", defaultMountPath: "/var/lib/mysql", ...config });
+  return withDefaultImage(database(name, "mysql", { image: "mysql:9", output: "MYSQL_URL", defaultMountPath: "/var/lib/mysql", ...config }));
 }
 
 // The stock image keeps its data where the Redis template mounts the volume.
 // "/bitnami" belongs to the Bitnami image this helper named before.
 export function redis(name: string, config: DatabaseConfig = {}): ReferencableDatabaseNode<"redis"> {
-  return database(name, "redis", { image: "redis:8.2", output: "REDIS_URL", defaultMountPath: "/data", ...config });
+  return withDefaultImage(database(name, "redis", { image: "redis:8.2", output: "REDIS_URL", defaultMountPath: "/data", ...config }));
 }
 
 export function mongo(name: string, config: DatabaseConfig = {}): ReferencableDatabaseNode<"mongo"> {
-  return database(name, "mongo", { image: "mongo:8", output: "MONGO_URL", defaultMountPath: "/data/db", ...config });
+  return withDefaultImage(database(name, "mongo", { image: "mongo:8", output: "MONGO_URL", defaultMountPath: "/data/db", ...config }));
+}
+
+// An engine helper's image is a default, not the author's choice. The mark tells
+// the CLI to plan the image the database runs, or its template's for a new one:
+// an HA node, a database with point-in-time recovery and a database on an older
+// major all run another image, and the default was planned over it.
+function withDefaultImage<N extends DatabaseNode>(node: N): N {
+  node.defaultImage = true;
+  return node;
 }
 
 export function database<E extends DatabaseNode["engine"]>(

@@ -10,6 +10,7 @@ import {
   RAILWAY_GRAPH_VERSION,
   bucket,
   createRailwayContext,
+  database,
   defineRailway,
   empty,
   fn,
@@ -17,6 +18,8 @@ import {
   group,
   image,
   indexGraph,
+  mongo,
+  mysql,
   postgres,
   preserve,
   project,
@@ -284,6 +287,15 @@ describe("Railway IaC authoring", () => {
       output: "REDIS_URL",
       defaultMountPath: "/data",
     });
+  });
+
+  it("the engine helpers mark their image as a default, database() does not", () => {
+    // The CLI plans the image the database runs, or its template's, in place of a default.
+    for (const node of [postgres("db"), mysql("db"), redis("db"), mongo("db")]) {
+      expect(node.defaultImage).toBe(true);
+      expect(node.source).toEqual({ type: "image", image: node.image });
+    }
+    expect(database("db", "postgres", { image: "postgres:17" }).defaultImage).toBeUndefined();
   });
 
   it("turns volume mounts into attachments", () => {

@@ -606,6 +606,8 @@ postgres(name: string)
 - primary output: `MONGO_URL`
 - default mount path: `/data/db`
 
+The image a helper names is a default. A database that already runs keeps the image it runs, and a new one is created with its template's image. `database()` pins an image.
+
 ### `database(name, engine, options)`
 
 ```ts

@@ -81,6 +81,8 @@ export interface DatabaseNode extends Omit<ServiceNode, "address" | "id" | "type
   kind: "database";
   engine: "postgres" | "mysql" | "redis" | "mongo" | "private";
   image: string;
+  /** The image is an engine helper's default. The CLI plans the image the database runs, or its template's for a new one. */
+  defaultImage?: true;
   output: string;
   defaultMountPath?: string;
   volume?: {
