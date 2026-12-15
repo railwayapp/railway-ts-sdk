@@ -142,7 +142,8 @@ export function github(repo: string, options: Omit<SourceConfig, "type" | "repo"
   if ((options as { autoUpdates?: unknown }).autoUpdates !== undefined) {
     throw new Error("Image auto updates are only supported for Docker image sources.");
   }
-  return { type: "github", repo, branch: options.branch ?? "main", ...options };
+  const { branch, ...rest } = options;
+  return { type: "github", repo, ...(branch != null ? { branch } : {}), ...rest };
 }
 
 export function image(imageName: string, options: Pick<SourceConfig, "rootDirectory" | "autoUpdates"> = {}): SourceConfig {
@@ -455,7 +456,7 @@ function withVariableRefs<T extends ServiceNode | DatabaseNode>(node: T): T {
 function normalizeSource(source: ServiceConfigInput["source"], rootDirectory?: string): SourceConfig | undefined {
   if (source == null) return rootDirectory ? { type: "empty", rootDirectory } : undefined;
   if ("type" in source && source.type) return pruneEmpty({ ...source, rootDirectory: source.rootDirectory ?? rootDirectory }) as SourceConfig;
-  if ("repo" in source && source.repo) return pruneEmpty({ type: "github", repo: source.repo, branch: source.branch ?? "main", rootDirectory }) as SourceConfig;
+  if ("repo" in source && source.repo) return pruneEmpty({ type: "github", repo: source.repo, branch: source.branch, rootDirectory }) as SourceConfig;
   if ("image" in source && source.image) return pruneEmpty({ type: "image", image: source.image, rootDirectory }) as SourceConfig;
   return rootDirectory ? { type: "empty", rootDirectory } : undefined;
 }

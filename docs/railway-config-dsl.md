@@ -164,6 +164,8 @@ service("web", {
 });
 ```
 
+Without `branch`, the source names none and follows the environment's branch (for example a PR environment's). Pass `branch` to pin one.
+
 ### `image(imageName, options?)`
 
 ```ts
