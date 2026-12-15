@@ -88,6 +88,7 @@ export interface DatabaseNode extends Omit<ServiceNode, "address" | "id" | "type
     region?: string | null;
     alerts?: VolumeConfig["alerts"];
     allowOnlineResize?: boolean | null;
+    backupSchedules?: VolumeMount["backupSchedules"];
   };
 }
 
