@@ -76,7 +76,7 @@ export class Sandbox implements AsyncDisposable {
     return this.#info.region;
   }
 
-  /** Minutes without activity before the sandbox is destroyed. `0` never idles out; null when unknown. */
+  /** Minutes without activity before the sandbox is destroyed. `0` never idles out; null once destroyed or when it can't be read. */
   get destroyAfterIdleMinutes(): number | null {
     return this.#info.destroyAfterIdleMinutes ?? null;
   }
