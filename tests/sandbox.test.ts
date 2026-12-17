@@ -605,6 +605,21 @@ describe("Sandbox.create readiness", () => {
     expect(mock.calls[2]?.body.query).toContain("query RailwaySandbox");
   });
 
+  it("resolves at SLEEPING, which is as usable as RUNNING", async () => {
+    const mock = createFetchMock([
+      { data: { sandboxCreate: sandboxInfo({ status: "CREATING" }) } },
+      { data: { sandbox: sandboxInfo({ status: "SLEEPING" }) } },
+    ]);
+
+    const promise = Sandbox.create({ ...auth, fetch: mock.fetch });
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+    const sandbox = await promise;
+
+    expect(sandbox.status).toBe("SLEEPING");
+    expect(sandbox.sleeping).toBe(true);
+    expect(mock.calls).toHaveLength(2);
+  });
+
   it("throws SandboxFailedError on a terminal state", async () => {
     const mock = createFetchMock([
       { data: { sandboxCreate: sandboxInfo({ status: "CREATING" }) } },

@@ -48,7 +48,8 @@ Sandboxes come from static factory methods:
 - `Sandbox.connect(id, options?)`: reattach to an existing sandbox by id.
 - `Sandbox.list(options?)`: list sandboxes in the environment.
 
-`create` resolves once the sandbox is `RUNNING`, so it is ready to `exec` against.
+`create` resolves once the sandbox is `RUNNING` (or `SLEEPING`), so it is ready to `exec`
+against.
 
 ## Running commands
 
@@ -299,7 +300,7 @@ await fork.exec("npm test"); // sees the installed deps, isolated from base
 
 `Sandbox.create(source)` is the same operation in static form. Pass `idleTimeoutMinutes` or
 `resources` to override the fork's own settings; neither is copied from the source. The
-source must be `RUNNING`.
+source must be `RUNNING` or `SLEEPING`.
 
 ## CPU and memory
 
@@ -461,8 +462,12 @@ command ran in (for example `bash -lc 'node server.js'`).
 
 `connect` throws `SandboxNotFoundError` if the sandbox does not exist in the
 environment. `sandbox.refresh()` re-reads the sandbox to update `status` and the other
-fields in place. `status` is one of `CREATING`, `RUNNING`, `DESTROYING`, `DESTROYED`,
-`FAILED`.
+fields in place. `status` is one of `CREATING`, `RUNNING`, `SLEEPING`, `DESTROYING`,
+`DESTROYED`, `FAILED`.
+
+A `SLEEPING` sandbox is powered off but usable: its next exec, SSH session, or HTTP
+request wakes it with its disk intact; running processes and memory are gone.
+`sandbox.sleeping` is shorthand for `status === "SLEEPING"`.
 
 ## Automatic cleanup
 

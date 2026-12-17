@@ -58,6 +58,14 @@ export class Sandbox implements AsyncDisposable {
     return this.#info.status;
   }
 
+  /**
+   * Whether the sandbox was asleep when last read. A sleeping sandbox is usable: its next
+   * exec, SSH session, or HTTP request wakes it.
+   */
+  get sleeping(): boolean {
+    return this.#info.status === "SLEEPING";
+  }
+
   /** Network access mode: `ISOLATED` (NAT egress only) or `PRIVATE` (joins the environment private network). */
   get networkIsolation(): SandboxNetworkIsolation {
     return this.#info.networkIsolation;
