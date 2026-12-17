@@ -86,9 +86,20 @@ describe("Railway IaC authoring", () => {
     expect("variables" in project("app", {})).toBe(false);
   });
 
+  it("leaves branch off a github source unless one is given", () => {
+    for (const source of [github("acme/web"), github("acme/web", {}), github("acme/web", { branch: undefined } as never)]) {
+      expect(source).toEqual({ type: "github", repo: "acme/web" });
+      expect("branch" in source).toBe(false);
+      expect(service("web", { source }).source).toEqual({ type: "github", repo: "acme/web" });
+    }
+    expect(service("web", { source: { repo: "acme/web" } }).source).toEqual({ type: "github", repo: "acme/web" });
+    expect(github("acme/web", { branch: "develop" }).branch).toBe("develop");
+    expect(github("acme/web", { branch: "main" }).branch).toBe("main");
+    expect(service("web", { source: { repo: "acme/web", branch: "main" } }).source).toMatchObject({ branch: "main" });
+  });
+
   it("normalizes sources", () => {
     expect(github("railwayapp/starters").repo).toBe("railwayapp/starters");
-    expect(github("railwayapp/starters").branch).toBe("main");
     expect(image("nginx:1.27")).toEqual({ type: "image", image: "nginx:1.27" });
     expect(template("postgres")).toEqual({ type: "template", template: "postgres" });
     expect(empty()).toEqual({ type: "empty" });
