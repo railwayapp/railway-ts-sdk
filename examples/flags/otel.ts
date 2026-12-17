@@ -9,16 +9,12 @@
  * Railway sets for traced services); resource attributes come from OTEL_RESOURCE_ATTRIBUTES.
  * SEED=1 creates the flag in your project first (ROLLOUT, default 0.3).
  */
-import { DiagConsoleLogger, DiagLogLevel, diag, SpanKind, SpanStatusCode } from "@opentelemetry/api";
-import { AsyncLocalStorageContextManager } from "@opentelemetry/context-async-hooks";
-import { W3CBaggagePropagator } from "@opentelemetry/core";
-import { OTLPTraceExporter } from "@opentelemetry/exporter-trace-otlp-proto";
-import { detectResourcesSync, envDetectorSync, Resource } from "@opentelemetry/resources";
-import { BasicTracerProvider, BatchSpanProcessor } from "@opentelemetry/sdk-trace-base";
+import { SpanKind, SpanStatusCode } from "@opentelemetry/api";
 
 import { flags } from "../../src/index.ts";
-import { FeatureFlagSpanProcessor, flagScope, instrumentFlags, logFields } from "../../src/otel/index.ts";
+import { flagScope, logFields } from "../../src/otel/index.ts";
 import { runExample, sleep } from "./helpers.ts";
+import { checkoutTracer, gauss } from "./tracing.ts";
 
 const FLAG = "checkout-v2";
 const num = (k: string, d: number) => Number(process.env[k] ?? d);
@@ -28,21 +24,7 @@ const SECONDS = num("SECONDS", 300);
 const EXTRA_MS = num("EXTRA_MS", 40);
 const EXTRA_ERR = num("EXTRA_ERR", 0.03);
 
-diag.setLogger(new DiagConsoleLogger(), DiagLogLevel.WARN);
-const provider = new BasicTracerProvider({
-  resource: new Resource({ "service.name": "checkout" }).merge(
-    detectResourcesSync({ detectors: [envDetectorSync] }),
-  ),
-  spanProcessors: [new FeatureFlagSpanProcessor(), new BatchSpanProcessor(new OTLPTraceExporter())],
-});
-provider.register({
-  contextManager: new AsyncLocalStorageContextManager(),
-  propagator: new W3CBaggagePropagator(),
-});
-instrumentFlags();
-const tracer = provider.getTracer("flags-otel-example");
-
-const gauss = () => Math.sqrt(-2 * Math.log(Math.random() || 1e-9)) * Math.cos(2 * Math.PI * Math.random());
+const { provider, tracer } = checkoutTracer("flags-otel-example");
 
 async function checkout(user: string): Promise<void> {
   await flagScope(() =>

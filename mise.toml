@@ -98,6 +98,10 @@ description = "Minimal flags quickstart using .env credentials"
 depends = ["build"]
 run = "if [ -f .env ]; then set -a; . ./.env; set +a; fi; pnpm exec tsx examples/flags/quickstart.ts"
 
+[tasks."example:flags-rollout"]
+description = "A checkout service whose new path is ramped by a flag rollout (MODE=good|slow|errors|double-insert, CLEANED=1 after the flag is removed)"
+run = "pnpm exec tsx examples/flags/rollout.ts"
+
 [tasks."example:flags-otel"]
 description = "Simulated traffic with a flag mid-rollout, traced over OTLP with feature_flag.* on every span (SEED=1 creates the flag)"
 run = "pnpm exec tsx examples/flags/otel.ts"
