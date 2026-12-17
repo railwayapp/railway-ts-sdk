@@ -334,6 +334,8 @@ export interface DatabaseVolumeConfig {
 
 export interface DatabaseConfig {
   region?: string;
+  /** Container resource limits for the database service. */
+  limitOverride?: NonNullable<DeployConfig["limitOverride"]>;
   /** Data volume owned by the database helper. Do not also declare volume() or volumeAttachments. */
   volume?: DatabaseVolumeConfig;
 }
@@ -364,9 +366,12 @@ export function mongo(name: string, config: DatabaseConfig = {}): ReferencableDa
 export function database<E extends DatabaseNode["engine"]>(
   name: string,
   engine: E,
-  options: { image: string; output?: string; defaultMountPath?: string; region?: string; volume?: DatabaseVolumeConfig },
+  options: DatabaseConfig & { image: string; output?: string; defaultMountPath?: string },
 ): ReferencableDatabaseNode<E> {
   const output = options.output ?? "DATABASE_URL";
+  const deploy: DeployConfig = {};
+  if (options.region) deploy.multiRegionConfig = { [options.region]: { numReplicas: 1 } };
+  if (options.limitOverride) deploy.limitOverride = options.limitOverride;
   const node = {
     address: resourceAddress("database", name) as `database.${string}`,
     type: "database",
@@ -377,7 +382,7 @@ export function database<E extends DatabaseNode["engine"]>(
     output,
     defaultMountPath: options.defaultMountPath,
     source: image(options.image),
-    ...(options.region ? { deploy: { multiRegionConfig: { [options.region]: { numReplicas: 1 } } } } : {}),
+    ...(options.region || options.limitOverride ? { deploy } : {}),
     ...(options.volume ? { volume: options.volume } : {}),
   } as DatabaseNode;
   return withVariableRefs(node) as ReferencableDatabaseNode<E>;

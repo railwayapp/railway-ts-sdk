@@ -274,6 +274,18 @@ describe("Railway IaC authoring", () => {
     expect(db.volumeAttachments).toBeUndefined();
   });
 
+  it("keeps database resource limits with or without a region", () => {
+    const limitOverride = { containers: { cpu: 2, memoryBytes: 2_000_000_000 } };
+    const db = postgres("db", { region: "eu-west1", limitOverride });
+
+    expect(JSON.parse(JSON.stringify(db)).deploy).toEqual({
+      multiRegionConfig: { "eu-west1": { numReplicas: 1 } },
+      limitOverride,
+    });
+    expect(redis("cache", { limitOverride }).deploy).toEqual({ limitOverride });
+    expect(postgres("db")).not.toHaveProperty("deploy");
+  });
+
   it("redis() names the image and mount path of the Redis template", () => {
     // The stock image reads its data at /data. /bitnami is where the Bitnami
     // image keeps it, and that image is no longer the default.

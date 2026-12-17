@@ -572,6 +572,15 @@ const sql = mysql("mysql");
 const documents = mongo("mongo");
 ```
 
+All four helpers accept `limitOverride` alongside `region`. To keep existing CPU and memory limits when applying a configuration, declare them explicitly:
+
+```ts
+const db = postgres("postgres", {
+  region: "eu-west1",
+  limitOverride: { containers: { cpu: 2, memoryBytes: 2_000_000_000 } },
+});
+```
+
 ### `postgres(name)`
 
 Default product intent:
