@@ -168,8 +168,14 @@ export class SandboxEngine {
     input: RailwaySandboxCreateMutationVariables["input"],
     options: SandboxCreationOptions,
   ): Promise<SandboxInfo> {
+    if (options.destroyAfterIdleMinutes !== undefined) {
+      input.destroyAfterIdleMinutes = options.destroyAfterIdleMinutes;
+    }
     if (options.idleTimeoutMinutes !== undefined) {
       input.idleTimeoutMinutes = options.idleTimeoutMinutes;
+    }
+    if (options.sleepAfterIdleMinutes !== undefined) {
+      input.sleepAfterIdleMinutes = options.sleepAfterIdleMinutes;
     }
     if (options.networkIsolation !== undefined) {
       input.networkIsolation = options.networkIsolation;
@@ -677,7 +683,8 @@ function creationLine(
   const parts = [
     kind,
     `env=${input.environmentId}`,
-    `idleTimeout=${input.idleTimeoutMinutes ?? "none"}`,
+    `destroyAfterIdle=${input.destroyAfterIdleMinutes ?? input.idleTimeoutMinutes ?? "none"}`,
+    `sleepAfterIdle=${input.sleepAfterIdleMinutes ?? "none"}`,
     `network=${input.networkIsolation ?? "default"}`,
     `region=${input.region ?? "default"}`,
     `envKeys=[${envKeys.join(",")}]`,

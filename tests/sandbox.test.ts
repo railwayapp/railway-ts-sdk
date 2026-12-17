@@ -72,25 +72,29 @@ function silenceExpectedRejection<T>(promise: Promise<T>): Promise<T> {
 
 describe("Sandbox.create", () => {
   it("creates sandboxes in the configured environment", async () => {
-    const mock = createFetchMock([{ data: { sandboxCreate: sandboxInfo() } }]);
+    const created = sandboxInfo({ sleepAfterIdleMinutes: 5, destroyAfterIdleMinutes: 10, idleTimeoutMinutes: 10 });
+    const mock = createFetchMock([{ data: { sandboxCreate: created } }]);
 
     const sandbox = await Sandbox.create({
       ...auth,
-      idleTimeoutMinutes: 10,
+      sleepAfterIdleMinutes: 5,
+      destroyAfterIdleMinutes: 10,
       fetch: mock.fetch,
     });
 
     expect(sandbox.id).toBe("sandbox_123");
     expect(sandbox.status).toBe("RUNNING");
     expect(sandbox.region).toBe("us-west2");
-    expect(sandbox.idleTimeoutMinutes).toBe(5);
+    expect(sandbox.sleepAfterIdleMinutes).toBe(5);
+    expect(sandbox.destroyAfterIdleMinutes).toBe(10);
+    expect(sandbox.idleTimeoutMinutes).toBe(10);
     expect(sandbox.networkIsolation).toBe("ISOLATED");
     expect(sandbox.domains).toEqual([]);
     expect(sandbox.createdAt).toBe("2026-05-13T00:00:00.000Z");
-    expect(sandbox.toJSON()).toEqual(sandboxInfo());
+    expect(sandbox.toJSON()).toEqual(created);
     expect(mock.calls[0]?.body.query).toContain("mutation RailwaySandboxCreate");
     expect(mock.calls[0]?.body.variables).toEqual({
-      input: { environmentId: "environment_123", idleTimeoutMinutes: 10 },
+      input: { environmentId: "environment_123", sleepAfterIdleMinutes: 5, destroyAfterIdleMinutes: 10 },
     });
   });
 
@@ -403,11 +407,11 @@ describe("sandbox instance", () => {
   it("heartbeats the scoped sandbox and updates the handle", async () => {
     const mock = createFetchMock([
       { data: { sandboxCreate: sandboxInfo() } },
-      { data: { sandboxHeartbeat: sandboxInfo({ idleTimeoutMinutes: 30 }) } },
+      { data: { sandboxHeartbeat: sandboxInfo({ destroyAfterIdleMinutes: 30, idleTimeoutMinutes: 30 }) } },
     ]);
     const sandbox = await Sandbox.create({ ...auth, fetch: mock.fetch });
     await expect(sandbox.heartbeat()).resolves.toBe(sandbox);
-    expect(sandbox.idleTimeoutMinutes).toBe(30);
+    expect(sandbox.destroyAfterIdleMinutes).toBe(30);
     expect(mock.calls[1]?.body.query).toContain("mutation RailwaySandboxHeartbeat");
     expect(mock.calls[1]?.body.variables).toEqual({ id: sandbox.id, environmentId: "environment_123" });
   });
@@ -1110,7 +1114,21 @@ describe("sandbox.fork", () => {
     expectForkMutation(calls[1]);
   });
 
-  it("passes idleTimeoutMinutes into the fork input", async () => {
+  it("passes idle sleep and destroy into the fork input", async () => {
+    const { sandbox, calls } = await createThenQueue(forkResponse);
+    await sandbox.fork({ sleepAfterIdleMinutes: 5, destroyAfterIdleMinutes: 15 });
+
+    expect(calls[1]?.body.variables).toEqual({
+      input: {
+        environmentId: "environment_123",
+        sourceSandboxId: "sandbox_123",
+        sleepAfterIdleMinutes: 5,
+        destroyAfterIdleMinutes: 15,
+      },
+    });
+  });
+
+  it("still sends the deprecated idleTimeoutMinutes as given", async () => {
     const { sandbox, calls } = await createThenQueue(forkResponse);
     await sandbox.fork({ idleTimeoutMinutes: 15 });
 
