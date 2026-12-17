@@ -76,24 +76,21 @@ describe("Sandbox.create", () => {
 
     const sandbox = await Sandbox.create({
       ...auth,
-      destroyAfterIdleMinutes: 10,
-      sleepAfterIdleMinutes: 5,
+      idleTimeoutMinutes: 10,
       fetch: mock.fetch,
     });
 
     expect(sandbox.id).toBe("sandbox_123");
     expect(sandbox.status).toBe("RUNNING");
     expect(sandbox.region).toBe("us-west2");
-    expect(sandbox.destroyAfterIdleMinutes).toBe(5);
-    expect(sandbox.sleepAfterIdleMinutes).toBeNull();
-    expect(sandbox.sleeping).toBe(false);
+    expect(sandbox.idleTimeoutMinutes).toBe(5);
     expect(sandbox.networkIsolation).toBe("ISOLATED");
     expect(sandbox.domains).toEqual([]);
     expect(sandbox.createdAt).toBe("2026-05-13T00:00:00.000Z");
     expect(sandbox.toJSON()).toEqual(sandboxInfo());
     expect(mock.calls[0]?.body.query).toContain("mutation RailwaySandboxCreate");
     expect(mock.calls[0]?.body.variables).toEqual({
-      input: { environmentId: "environment_123", destroyAfterIdleMinutes: 10, sleepAfterIdleMinutes: 5 },
+      input: { environmentId: "environment_123", idleTimeoutMinutes: 10 },
     });
   });
 
@@ -406,12 +403,11 @@ describe("sandbox instance", () => {
   it("heartbeats the scoped sandbox and updates the handle", async () => {
     const mock = createFetchMock([
       { data: { sandboxCreate: sandboxInfo() } },
-      { data: { sandboxHeartbeat: sandboxInfo({ destroyAfterIdleMinutes: 30, sleeping: true }) } },
+      { data: { sandboxHeartbeat: sandboxInfo({ idleTimeoutMinutes: 30 }) } },
     ]);
     const sandbox = await Sandbox.create({ ...auth, fetch: mock.fetch });
     await expect(sandbox.heartbeat()).resolves.toBe(sandbox);
     expect(sandbox.idleTimeoutMinutes).toBe(30);
-    expect(sandbox.sleeping).toBe(true);
     expect(mock.calls[1]?.body.query).toContain("mutation RailwaySandboxHeartbeat");
     expect(mock.calls[1]?.body.variables).toEqual({ id: sandbox.id, environmentId: "environment_123" });
   });
@@ -607,6 +603,21 @@ describe("Sandbox.create readiness", () => {
     expect(mock.calls[0]?.body.query).toContain("mutation RailwaySandboxCreate");
     expect(mock.calls[1]?.body.query).toContain("query RailwaySandbox");
     expect(mock.calls[2]?.body.query).toContain("query RailwaySandbox");
+  });
+
+  it("resolves at SLEEPING, which is as usable as RUNNING", async () => {
+    const mock = createFetchMock([
+      { data: { sandboxCreate: sandboxInfo({ status: "CREATING" }) } },
+      { data: { sandbox: sandboxInfo({ status: "SLEEPING" }) } },
+    ]);
+
+    const promise = Sandbox.create({ ...auth, fetch: mock.fetch });
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+    const sandbox = await promise;
+
+    expect(sandbox.status).toBe("SLEEPING");
+    expect(sandbox.sleeping).toBe(true);
+    expect(mock.calls).toHaveLength(2);
   });
 
   it("throws SandboxFailedError on a terminal state", async () => {

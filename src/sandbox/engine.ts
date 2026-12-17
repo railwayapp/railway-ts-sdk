@@ -163,19 +163,13 @@ export class SandboxEngine {
     );
   }
 
-  /** Applies the shared creation knobs, runs the create mutation, and waits for RUNNING. */
+  /** Applies the shared creation knobs, runs the create mutation, and waits until the sandbox is ready. */
   async #createAndWait(
     input: RailwaySandboxCreateMutationVariables["input"],
     options: SandboxCreationOptions,
   ): Promise<SandboxInfo> {
-    if (options.destroyAfterIdleMinutes !== undefined) {
-      input.destroyAfterIdleMinutes = options.destroyAfterIdleMinutes;
-    }
     if (options.idleTimeoutMinutes !== undefined) {
       input.idleTimeoutMinutes = options.idleTimeoutMinutes;
-    }
-    if (options.sleepAfterIdleMinutes !== undefined) {
-      input.sleepAfterIdleMinutes = options.sleepAfterIdleMinutes;
     }
     if (options.networkIsolation !== undefined) {
       input.networkIsolation = options.networkIsolation;
@@ -406,7 +400,7 @@ export class SandboxEngine {
   }
 
   async #waitForRunning(created: SandboxInfo, image?: string): Promise<SandboxInfo> {
-    if (created.status === "RUNNING") return created;
+    if (isSandboxReady(created.status)) return created;
     if (isSandboxTerminal(created.status)) {
       throw new SandboxFailedError({
         id: created.id,
@@ -427,8 +421,8 @@ export class SandboxEngine {
             throw new SandboxNotFoundError({ id, environmentId: this.environmentId });
           }
           const elapsedSec = ((Date.now() - startedAt) / 1000).toFixed(1);
-          if (info.status === "RUNNING") {
-            this.#config.log(`sandbox ${id} status=RUNNING ready after ${elapsedSec}s`);
+          if (isSandboxReady(info.status)) {
+            this.#config.log(`sandbox ${id} status=${info.status} ready after ${elapsedSec}s`);
             return info;
           }
           if (isSandboxTerminal(info.status)) {
@@ -642,6 +636,11 @@ function sandboxesByIdDocument(
   );
 }
 
+// A sleeping sandbox is usable: its next exec, SSH session or HTTP request wakes it.
+function isSandboxReady(status: SandboxInfo["status"]): boolean {
+  return status === "RUNNING" || status === "SLEEPING";
+}
+
 function isSandboxTerminal(status: SandboxInfo["status"]): boolean {
   return status === "FAILED" || status === "DESTROYED" || status === "DESTROYING";
 }
@@ -678,8 +677,7 @@ function creationLine(
   const parts = [
     kind,
     `env=${input.environmentId}`,
-    `destroyAfterIdle=${input.destroyAfterIdleMinutes ?? input.idleTimeoutMinutes ?? "none"}`,
-    `sleepAfterIdle=${input.sleepAfterIdleMinutes ?? "none"}`,
+    `idleTimeout=${input.idleTimeoutMinutes ?? "none"}`,
     `network=${input.networkIsolation ?? "default"}`,
     `region=${input.region ?? "default"}`,
     `envKeys=[${envKeys.join(",")}]`,

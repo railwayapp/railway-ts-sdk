@@ -48,7 +48,8 @@ Sandboxes come from static factory methods:
 - `Sandbox.connect(id, options?)`: reattach to an existing sandbox by id.
 - `Sandbox.list(options?)`: list sandboxes in the environment.
 
-`create` resolves once the sandbox is `RUNNING`, so it is ready to `exec` against.
+`create` resolves once the sandbox is `RUNNING` (or `SLEEPING`), so it is ready to `exec`
+against.
 
 ## Running commands
 
@@ -297,9 +298,9 @@ const fork = await base.fork();
 await fork.exec("npm test"); // sees the installed deps, isolated from base
 ```
 
-`Sandbox.create(source)` is the same operation in static form. Pass `destroyAfterIdleMinutes`,
-`sleepAfterIdleMinutes` or `resources` to set the fork's own; none is copied from the source.
-The source must be `RUNNING`.
+`Sandbox.create(source)` is the same operation in static form. Pass `idleTimeoutMinutes` or
+`resources` to override the fork's own settings; neither is copied from the source. The
+source must be `RUNNING` or `SLEEPING`.
 
 ## CPU and memory
 
@@ -424,33 +425,15 @@ Call `heartbeat()` before the sandbox's idle timeout expires to reset its idle c
 await sandbox.heartbeat(); // returns this sandbox and refreshes its metadata
 ```
 
-Schedule heartbeats at an interval shorter than `destroyAfterIdleMinutes` while your
+Schedule heartbeats at an interval shorter than `idleTimeoutMinutes` while your
 application needs the sandbox. This does not change its configured timeout or
 revive a sandbox that has already been destroyed.
 
-To keep a sandbox until you destroy it, create it with `destroyAfterIdleMinutes: 0`. Only
-some plans allow this; on others, `create` fails with the allowed range.
+To keep a sandbox until you destroy it, create it with `idleTimeoutMinutes: 0`. Only some
+plans allow this; on others, `create` fails with the allowed range.
 
 ```ts
-const sandbox = await Sandbox.create({ destroyAfterIdleMinutes: 0 });
-```
-
-`idleTimeoutMinutes` is a deprecated alias for `destroyAfterIdleMinutes`.
-
-## Sleeping when idle
-
-Pass `sleepAfterIdleMinutes` to power an idle sandbox off. It must be less than a finite
-`destroyAfterIdleMinutes`; omit it to never sleep. A sleeping sandbox keeps status
-`RUNNING` with `sleeping: true` and wakes on its next exec, SSH session, or HTTP request.
-Its disk survives; running processes and memory do not. `heartbeat()` postpones only the
-destroy; it neither wakes a sleeping sandbox nor keeps one awake.
-
-```ts
-const sandbox = await Sandbox.create({ sleepAfterIdleMinutes: 5, destroyAfterIdleMinutes: 60 });
-// 5 idle minutes later
-await sandbox.refresh();
-sandbox.sleeping; // true
-await sandbox.exec("ls"); // wakes it
+const sandbox = await Sandbox.create({ idleTimeoutMinutes: 0 });
 ```
 
 ## Reconnecting and listing
@@ -479,8 +462,12 @@ command ran in (for example `bash -lc 'node server.js'`).
 
 `connect` throws `SandboxNotFoundError` if the sandbox does not exist in the
 environment. `sandbox.refresh()` re-reads the sandbox to update `status` and the other
-fields in place. `status` is one of `CREATING`, `RUNNING`, `DESTROYING`, `DESTROYED`,
-`FAILED`.
+fields in place. `status` is one of `CREATING`, `RUNNING`, `SLEEPING`, `DESTROYING`,
+`DESTROYED`, `FAILED`.
+
+A `SLEEPING` sandbox is powered off but usable: its next exec, SSH session, or HTTP
+request wakes it with its disk intact; running processes and memory are gone.
+`sandbox.sleeping` is shorthand for `status === "SLEEPING"`.
 
 ## Automatic cleanup
 
@@ -630,7 +617,7 @@ const sandbox = await Sandbox.create({
   token: process.env.MY_TOKEN,
   environmentId: process.env.MY_ENV_ID,
   endpoint: "https://backboard.railway.com/graphql/v2",
-  destroyAfterIdleMinutes: 30,
+  idleTimeoutMinutes: 30,
 });
 ```
 
