@@ -32,7 +32,12 @@ interface Scope {
 const SCOPE = createContextKey("railway.flags.scope");
 const ROLLOUT = createContextKey("railway.flags.rollout");
 
-/** The label a value is stamped as: bounded, never the targeting key or raw JSON. */
+/**
+ * The label a value is stamped as: bounded, never the targeting key or raw JSON.
+ * Strings and numbers are stamped as themselves, so they suit small sets of values
+ * (a theme, a tier); a flag whose value is an id would explode trace and log
+ * cardinality. Boolean flags are what rollouts are built on.
+ */
 export function variantOf(value: unknown): string {
   if (typeof value === "boolean") return value ? "on" : "off";
   if (typeof value === "number") return Number.isFinite(value) ? String(value) : "invalid";
@@ -44,14 +49,30 @@ function scopeOf(ctx: Context): Scope | undefined {
   return ctx.getValue(SCOPE) as Scope | undefined;
 }
 
-/** Flags live in ctx: those in its W3C baggage, then those evaluated in its flagScope. */
-export function currentFlags(ctx: Context = context.active()): Flags {
+const valid = (key: string, variant: string) => KEY.test(key) && variant.length <= MAX_VARIANT;
+
+/** Only well-formed keys and variants, at most MAX_FLAGS. */
+function bounded(flags: Iterable<readonly [string, string]>): Record<string, string> {
   const out: Record<string, string> = {};
-  for (const [k, entry] of propagation.getBaggage(ctx)?.getAllEntries() ?? []) {
-    if (k.startsWith(FLAG_PREFIX)) out[k.slice(FLAG_PREFIX.length)] = entry.value;
+  let n = 0;
+  for (const [k, v] of flags) {
+    if (n >= MAX_FLAGS || !valid(k, v) || k in out) continue;
+    out[k] = v;
+    n++;
   }
-  for (const [k, v] of scopeOf(ctx)?.flags ?? []) out[k] = v;
   return out;
+}
+
+/**
+ * Flags live in ctx: those evaluated in its flagScope, then those in its W3C baggage.
+ * Baggage arrives from callers, so it is bounded like anything written: well-formed
+ * keys and variants only, MAX_FLAGS in all.
+ */
+export function currentFlags(ctx: Context = context.active()): Flags {
+  const inbound = [...(propagation.getBaggage(ctx)?.getAllEntries() ?? [])]
+    .filter(([k]) => k.startsWith(FLAG_PREFIX))
+    .map(([k, entry]) => [k.slice(FLAG_PREFIX.length), entry.value] as const);
+  return bounded([...(scopeOf(ctx)?.flags ?? []), ...inbound]);
 }
 
 function rolloutOf(ctx: Context): Set<string> {
@@ -94,10 +115,18 @@ export function instrumentFlags(): () => void {
   };
 }
 
-/** Run fn (one request) in a scope that collects the flags evaluated inside it. */
+/**
+ * Run fn (one request) in a scope that collects the flags evaluated inside it. Inside an
+ * existing scope it joins it, so a library's flagScope never hides the request's flags.
+ * The scope follows awaits only under an async context manager: register
+ * AsyncLocalStorageContextManager (the Node SDK does), or only the span active at each
+ * read gets that flag.
+ */
 export function flagScope<T>(fn: () => T): T {
+  const active = context.active();
+  if (scopeOf(active) != null) return fn();
   const scope: Scope = { flags: new Map(), rollout: new Set() };
-  return context.with(context.active().setValue(SCOPE, scope), fn);
+  return context.with(active.setValue(SCOPE, scope), fn);
 }
 
 /**
@@ -112,7 +141,7 @@ export function contextWithFlags(
   const live = new Set(Object.keys(currentFlags(ctx)));
   let baggage = propagation.getBaggage(ctx) ?? propagation.createBaggage();
   for (const [key, variant] of Object.entries(flags)) {
-    if (!KEY.test(key) || (!live.has(key) && live.size >= MAX_FLAGS)) continue;
+    if (!valid(key, variant) || (!live.has(key) && live.size >= MAX_FLAGS)) continue;
     live.add(key);
     baggage = baggage.setEntry(FLAG_PREFIX + key, { value: variant });
   }
@@ -123,8 +152,13 @@ export function contextWithFlags(
 
 /** Run fn with these flags live in baggage. */
 export function withFlags<T>(flags: Flags, fn: () => T, opts: { rollout?: Iterable<string> } = {}): T {
-  stamp(trace.getSpan(context.active()), flags);
-  return context.with(contextWithFlags(flags, opts), fn);
+  const ctx = contextWithFlags(flags, opts);
+  const live = currentFlags(ctx);
+  stamp(
+    trace.getSpan(context.active()),
+    Object.fromEntries(Object.entries(flags).filter(([k, v]) => live[k] === v)),
+  );
+  return context.with(ctx, fn);
 }
 
 /**

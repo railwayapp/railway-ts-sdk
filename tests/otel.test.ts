@@ -106,7 +106,7 @@ describe("instrumentFlags", () => {
     expect(spans().before?.["feature_flag.checkout-v2"]).toBeUndefined();
   });
 
-  it("splits metrics only by flags whose reason is SPLIT", async () => {
+  it("splits metrics only by flags with a percentage rule", async () => {
     await initFlags();
     flagScope(() => {
       flags.getBoolean("checkout-v2", { key: "user-1" });
@@ -125,6 +125,18 @@ describe("instrumentFlags", () => {
       expect(metricAttributeSets()).toEqual([
         { "feature_flag.key": "checkout-v2", "feature_flag.variant": "on" },
       ]);
+    });
+  });
+
+  it("a nested flagScope joins the request's, so neither hides the other's flags", async () => {
+    await initFlags();
+    flagScope(() => {
+      flags.getBoolean("checkout-v2", { key: "user-1" });
+      flagScope(() => {
+        expect(currentFlags()).toEqual({ "checkout-v2": "off" });
+        flags.getString("theme", { key: "user-1", plan: "pro" });
+      });
+      expect(currentFlags()).toEqual({ "checkout-v2": "off", theme: "dark" });
     });
   });
 
@@ -154,6 +166,31 @@ describe("baggage", () => {
     const many = Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`f${i}`, "on"]));
     const ctx = contextWithFlags({ ...many, "bad key": "on" });
     expect(Object.keys(currentFlags(ctx))).toHaveLength(MAX_FLAGS);
+  });
+
+  it("bounds inbound baggage like anything written: keys, variant length, count", () => {
+    const entries: Record<string, { value: string }> = {
+      "feature_flag.bad key": { value: "on" },
+      "feature_flag.long": { value: "x".repeat(65) },
+      "feature_flag.ok": { value: "on" },
+      "other.key": { value: "on" },
+    };
+    for (let i = 0; i < 40; i++) entries[`feature_flag.f${i}`] = { value: "on" };
+    const ctx = propagation.setBaggage(context.active(), propagation.createBaggage(entries));
+    const live = currentFlags(ctx);
+    expect(Object.keys(live)).toHaveLength(MAX_FLAGS);
+    expect(live).not.toHaveProperty(["bad key"]);
+    expect(live).not.toHaveProperty("long");
+    expect(live.ok).toBe("on");
+  });
+
+  it("withFlags never stamps a key it refuses on the active span", () => {
+    tracer.startActiveSpan("parent", span => {
+      withFlags({ ok: "on", "bad key": "on" }, () => undefined);
+      span.end();
+    });
+    expect(spans().parent).toMatchObject({ "feature_flag.ok": "on" });
+    expect(spans().parent?.["feature_flag.bad key"]).toBeUndefined();
   });
 
   it("copies a point once per rollout flag, never per combination", () => {

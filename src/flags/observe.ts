@@ -44,8 +44,11 @@ export function notifyEvaluation(
   if (set.size === 0) return;
   let rollout = false;
   if (ruleset != null) {
-    rollout = rollouts.get(ruleset) ?? ruleset.rules.some(r => hasBucket(r.expression));
-    rollouts.set(ruleset, rollout);
+    if (rollouts.has(ruleset)) rollout = rollouts.get(ruleset) === true;
+    else {
+      rollout = ruleset.rules.some(r => hasBucket(r.expression));
+      rollouts.set(ruleset, rollout);
+    }
   }
   for (const fn of set) {
     try {

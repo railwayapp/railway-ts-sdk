@@ -110,8 +110,12 @@ Every span, log line and metric point carries the flags that were live, as one
 `spans{kind=server} rollup histogram(duration) by @feature_flag."checkout-v2" | p95`.
 
 ```ts
+import { context } from "@opentelemetry/api";
+import { AsyncLocalStorageContextManager } from "@opentelemetry/context-async-hooks";
 import { FeatureFlagSpanProcessor, flagScope, instrumentFlags, logFields } from "railway/otel";
 
+// The request's flags follow awaits only under an async context manager (NodeSDK registers one).
+context.setGlobalContextManager(new AsyncLocalStorageContextManager().enable());
 provider.addSpanProcessor(new FeatureFlagSpanProcessor());
 instrumentFlags();
 app.use((req, res, next) => flagScope(next)); // one scope per request
@@ -124,14 +128,18 @@ logger.info({ ...logFields(), msg: "checkout" }); // → @feature_flag."checkout
 - Core cost is one observer hook in `FlagsRegistry.evaluate` (`src/flags/observe.ts`).
   The hook set lives on `globalThis`, so the separately bundled entry sees it.
 - Variants: bool → `on`/`off`, string → itself (64 chars), number → itself, JSON → `json`.
-  Never the targeting key. Unknown flags are not stamped; a fallback that ran is.
+  Never the targeting key. Unknown flags are not stamped; a fallback that ran is. Strings and
+  numbers suit small sets of values: a flag whose value is an id explodes trace and log
+  cardinality. Rollouts are built on boolean flags.
+- A nested `flagScope` joins the enclosing one, so a library's scope never hides the request's flags.
 - Caps: 32 flags per request. Metrics split only by flags with a percentage rule, at most 10:
   `recordByFlag()` records one copy of the point per flag, labelled
   `feature_flag.key`/`feature_flag.variant`, never one per combination. "Mid-rollout" is a
   property of the flag, not of one evaluation's reason. Subjects outside the bucket get
   `NO_MATCH`, but they are the control group, so they are split too.
 - Across services: `withFlags()` / `contextWithFlags(currentFlags())` put them in W3C baggage.
-  The span processor reads baggage, so a downstream service stamps them too.
+  The span processor reads baggage, so a downstream service stamps them too. Inbound baggage
+  is bounded like anything written: well-formed keys, variants up to 64 chars, 32 flags.
 - Example: `mise run example:flags-otel` (`SEED=1` creates the flag).
 
 ## Architecture
