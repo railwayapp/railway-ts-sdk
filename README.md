@@ -297,7 +297,7 @@ const fork = await base.fork();
 await fork.exec("npm test"); // sees the installed deps, isolated from base
 ```
 
-`Sandbox.create(source)` is the same operation in static form. Pass `idleTimeoutMinutes` or
+`Sandbox.create(source)` is the same operation in static form. Pass `destroyAfterIdleMinutes` or
 `resources` to override the fork's own settings; neither is copied from the source. The
 source must be `RUNNING`.
 
@@ -424,15 +424,32 @@ Call `heartbeat()` before the sandbox's idle timeout expires to reset its idle c
 await sandbox.heartbeat(); // returns this sandbox and refreshes its metadata
 ```
 
-Schedule heartbeats at an interval shorter than `idleTimeoutMinutes` while your
+Schedule heartbeats at an interval shorter than `destroyAfterIdleMinutes` while your
 application needs the sandbox. This does not change its configured timeout or
 revive a sandbox that has already been destroyed.
 
-To keep a sandbox until you destroy it, create it with `idleTimeoutMinutes: 0`. Only some
+To keep a sandbox until you destroy it, create it with `destroyAfterIdleMinutes: 0`. Only some
 plans allow this; on others, `create` fails with the allowed range.
 
 ```ts
-const sandbox = await Sandbox.create({ idleTimeoutMinutes: 0 });
+const sandbox = await Sandbox.create({ destroyAfterIdleMinutes: 0 });
+```
+
+`idleTimeoutMinutes` is a deprecated alias for `destroyAfterIdleMinutes`.
+
+## Sleeping when idle
+
+Pass `sleepAfterIdleMinutes` to power an idle sandbox off. It must be less than a finite
+`destroyAfterIdleMinutes`; omit it to never sleep. A sleeping sandbox keeps status `RUNNING` with `sleeping: true` and wakes on its
+next exec, SSH session, or HTTP request. Its disk survives; running processes and memory
+do not.
+
+```ts
+const sandbox = await Sandbox.create({ sleepAfterIdleMinutes: 5, destroyAfterIdleMinutes: 60 });
+// 5 idle minutes later
+await sandbox.refresh();
+sandbox.sleeping; // true
+await sandbox.exec("ls"); // wakes it
 ```
 
 ## Reconnecting and listing
@@ -612,7 +629,7 @@ const sandbox = await Sandbox.create({
   token: process.env.MY_TOKEN,
   environmentId: process.env.MY_ENV_ID,
   endpoint: "https://backboard.railway.com/graphql/v2",
-  idleTimeoutMinutes: 30,
+  destroyAfterIdleMinutes: 30,
 });
 ```
 

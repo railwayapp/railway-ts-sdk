@@ -9,7 +9,9 @@ fragment RailwaySandboxFields on Sandbox {
   }
   environmentId
   region
-  idleTimeoutMinutes
+  sleeping
+  sleepAfterIdleMinutes
+  destroyAfterIdleMinutes
   createdAt
   image
   failureReason

@@ -147,16 +147,16 @@ export type ActiveFeatureFlag =
   | 'AGENT_BYOK'
   | 'AGENT_BYOK_FIREWORKS'
   | 'AGENT_FORKS_V2'
+  | 'AGENT_IAC_BACKBONE'
+  | 'AUTOMATION_TEMPLATES'
   | 'CLEARANCE'
   | 'CLOUD_AGENT_BUILDER'
   | 'CLOUD_AGENT_ROOTFS_SIZE'
   | 'CONNECTOR_TUNNELS'
   | 'CS_MCP_EXPRESS'
   | 'MAGIC_CONFIG'
-  | 'PREVIEW_DATABASE_ENGINES'
   | 'PRIORITY_BOARDING'
   | 'RAILQL'
-  | 'RAILQL_TOPK'
   | 'RAILWAY_AGENT_DASHBOARD'
   | 'RAILWAY_AUTOMATIONS'
   | 'TRACING'
@@ -186,6 +186,8 @@ export type ActivePlatformFlag =
   | 'DEMO_PERCENTAGE_ROLLOUT'
   | 'DEPLOYMENT_ARCHIVE_PRODUCE'
   | 'DEPLOYMENT_DIAGNOSIS_KILLSWITCH'
+  | 'DEPLOYMENT_RETENTION_ARCHIVE'
+  | 'DEPLOYMENT_RETENTION_SEED'
   | 'DEPLOY_SUPERSEDE_ON_PUSH'
   | 'DEV_STUDIO'
   | 'DEV_STUDIO_ANON_PROVISIONS'
@@ -195,8 +197,13 @@ export type ActivePlatformFlag =
   | 'ENVIRONMENT_PATCH_ARCHIVE_PRODUCE'
   | 'ENVIRONMENT_PATCH_ARCHIVE_READ'
   | 'ENVIRONMENT_PATCH_ARCHIVE_READ_SIMULATE'
+  | 'ENVIRONMENT_PATCH_PRUNE'
+  | 'GEMINI_DECISIONS_ROLLOUT'
+  | 'INBOUND_HOOKS_RECEIVER'
   | 'KAFKA_EPHEMERAL_ENVIRONMENT_UPDATES'
+  | 'LIVENESS_DEFAULT_ON'
   | 'LOGS_LONG_WINDOW_CHUNKING'
+  | 'MANAGED_VOLUME_MIGRATION_KILLSWITCH'
   | 'MCP_OAUTH_AUDIENCE_ENFORCE'
   | 'MCP_OAUTH_CIMD'
   | 'MCP_OAUTH_SCOPE_CHALLENGES'
@@ -216,9 +223,15 @@ export type ActivePlatformFlag =
   | 'RADAR_DNS_ANON_ENFORCEMENT'
   | 'RADAR_HTTP_PATTERN_DETECTION'
   | 'RADAR_SIGNUP_ENFORCE'
+  | 'RAILQL_GET_LOGS_NUDGE'
+  | 'RAILQL_HIDE_OLD_MCP_TOOLS'
   | 'RAILQL_ROLLOUT'
+  | 'RBS_FREE_PLAN_DEFAULT'
+  | 'RBS_HOBBY_PLAN_DEFAULT'
+  | 'RBS_PRO_PLAN_DEFAULT'
   | 'RELAY_SPEND_RESERVATION_KILLSWITCH'
   | 'RESTRICTED_SOURCE_REUSE_ENFORCE'
+  | 'RESTRICTED_WORKSPACE_API_ENFORCE'
   | 'RESTRICTION_ABUSE_QUEUE'
   | 'SECRETS_SHADOW_COMPARE_SAMPLE'
   | 'SECRET_SCANNING_EMAIL'
@@ -245,6 +258,8 @@ export type ActivePlatformFlag =
   | 'X_AGENT_BUILDS';
 
 export type ActiveProjectFeatureFlag =
+  | 'BUCKET_FORKS'
+  | 'INBOUND_HOOKS'
   | 'LEGACY_CONFIG_AS_CODE'
   | 'OTEL_METRICS'
   | 'PLACEHOLDER'
@@ -492,6 +507,8 @@ export type BucketCreateInput = {
 
 export type BucketInstanceDetails = {
   __typename?: 'BucketInstanceDetails';
+  /** True while every request to this bucket is refused because its workspace is suspended: a cancelled or unpaid subscription, a hard usage limit reached, or trial or plan credit used up. Null when it cannot be told. */
+  isAccessSuspended?: Maybe<Scalars['Boolean']['output']>;
   objectCount: Scalars['BigInt']['output'];
   sizeBytes: Scalars['BigInt']['output'];
 };
@@ -848,6 +865,14 @@ export type CloudAgentGithubAccess = {
   repo?: Maybe<Scalars['String']['output']>;
 };
 
+/** The name of one output of a chat: a turn that put something out, named once by what it did. */
+export type CloudAgentOutputName = {
+  __typename?: 'CloudAgentOutputName';
+  name: Scalars['String']['output'];
+  /** The key of the message that started the turn, as the agent's history gives it. */
+  turnKey: Scalars['String']['output'];
+};
+
 export type CloudAgentRepository = {
   __typename?: 'CloudAgentRepository';
   path: Scalars['String']['output'];
@@ -871,13 +896,13 @@ export type CloudAgentSnapshot = {
   lastEventKind: Scalars['String']['output'];
   /** The session's latest prompt, truncated for display. Null if none was reported or you can't manage this agent. */
   latestPrompt?: Maybe<Scalars['String']['output']>;
+  /** The session's name: the title its owner set, else its first generated title, which later prompts don't change (title follows the latest prompt). Falls back to title. Null until either exists or if you can't manage this agent. */
+  name?: Maybe<Scalars['String']['output']>;
   /** The session's first prompt, truncated for display. Null if none was reported or you can't manage this agent. */
   prompt?: Maybe<Scalars['String']['output']>;
   sessionId: Scalars['String']['output'];
   /** Durable console session name the harness ran inside. Null on older VMs that don't report it. */
   sessionName?: Maybe<Scalars['String']['output']>;
-  /** Who did this session's work when it wasn't the harness: local-agent, a Local Agent's turns imported into the transcript. Null for the harness's own sessions. */
-  source?: Maybe<Scalars['String']['output']>;
   /** One of: unknown, working, waiting, idle, failed, done. */
   state: Scalars['String']['output'];
   taskId?: Maybe<Scalars['String']['output']>;
@@ -896,8 +921,6 @@ export type CloudAgentSnapshotInput = {
   prompt?: InputMaybe<Scalars['String']['input']>;
   sessionId: Scalars['String']['input'];
   sessionName?: InputMaybe<Scalars['String']['input']>;
-  /** Who did the session's work when it wasn't the harness: local-agent. Kept only from a member with the agent dashboard. */
-  source?: InputMaybe<Scalars['String']['input']>;
   state: Scalars['String']['input'];
   taskId?: InputMaybe<Scalars['String']['input']>;
   terminal: Scalars['Boolean']['input'];
@@ -922,6 +945,8 @@ export type CloudAgentSource = {
   repos?: Maybe<Array<CloudAgentRepository>>;
   /** Service the repo was resolved from, when given. */
   serviceId?: Maybe<Scalars['String']['output']>;
+  /** The services the task needs running in the agent's machine, and how their bring-up went. Null when none was asked for. */
+  stack?: Maybe<CloudAgentStack>;
   /** Clone progress. Failed never blocks the agent; only CLONING should hold a launch. Null while a first Ship is creating the repository's service (its outcome is cloudAgentShipState). */
   status?: Maybe<CloudAgentSourceStatus>;
 };
@@ -940,6 +965,35 @@ export type CloudAgentSourceStatus =
   | 'CLONING'
   | 'FAILED'
   | 'READY';
+
+/** The services a cloud agent's task needs running in its own machine, as picked from its first message, and how their bring-up with `railway stack` went. Names only. */
+export type CloudAgentStack = {
+  __typename?: 'CloudAgentStack';
+  /** classifier | launched_from | nothing: what decided. */
+  basis?: Maybe<Scalars['String']['output']>;
+  /** Databases added because a running service reads them. */
+  dependencies: Array<Scalars['String']['output']>;
+  /** With FAILED: the services that did not come up. */
+  failedServices?: Maybe<Array<Scalars['String']['output']>>;
+  /** The environment's services that do not run here. */
+  leftOut: Array<Scalars['String']['output']>;
+  /** With FAILED: why, in a sentence for the person. */
+  reason?: Maybe<Scalars['String']['output']>;
+  /** The services the task needs, as picked. */
+  services: Array<Scalars['String']['output']>;
+  state: CloudAgentStackState;
+  updatedAt: Scalars['DateTime']['output'];
+  /** Why these services, in a short line for a person. */
+  why?: Maybe<Scalars['String']['output']>;
+};
+
+/** Where a cloud agent's stack is: Jev still picking, nothing needed, handed to the engine, running, or failed. */
+export type CloudAgentStackState =
+  | 'ASSESSING'
+  | 'FAILED'
+  | 'NONE'
+  | 'STARTING'
+  | 'UP';
 
 /** State reported by a cloud agent. */
 export type CloudAgentStateReportInput = {
@@ -1507,6 +1561,8 @@ export type DnsRecords = {
 export type DatabasePasswordResetInput = {
   databaseType: Scalars['String']['input'];
   environmentId: Scalars['String']['input'];
+  /** Act on the database's read-only credential (the `READONLY_` variables) instead of the read and write one: adds it where the database has none, and gives it a new password where it has one. Either way the database redeploys; an HA cluster restarts its members one at a time and the call returns before that ends (`rotationInProgress`). */
+  readOnly?: InputMaybe<Scalars['Boolean']['input']>;
   serviceId: Scalars['String']['input'];
 };
 
@@ -2085,6 +2141,8 @@ export type EnvironmentPatch = Node & {
   lastAppliedError?: Maybe<Scalars['String']['output']>;
   message?: Maybe<Scalars['String']['output']>;
   patch: Scalars['EnvironmentConfig']['output'];
+  /** Whose staged changes these are: null for the environment's own, `agent:<id>` for a chat's. */
+  stagingLane?: Maybe<Scalars['String']['output']>;
   status: EnvironmentPatchStatus;
   updatedAt: Scalars['DateTime']['output'];
   /** True when this patch is served from the long-term archive: variable names are kept, values are not. */
@@ -2764,6 +2822,8 @@ export type Mutation = {
   cloudAgentHarnessToken: Scalars['String']['output'];
   /** Mark the agent's finished and failed sessions as seen, or only sessionId's. Requires permission to manage the agent. */
   cloudAgentMarkSeen: Scalars['Boolean']['output'];
+  /** Name one output of a chat (a turn that puts something out) once, by what the turn does: from what it asked, the agent's plan and, once done, its reply. A turn already named keeps its name. Null when nothing usable came of it. Requires permission to manage the agent. */
+  cloudAgentOutputName?: Maybe<Scalars['String']['output']>;
   /** Create an agent in a workspace's Scratchpad. */
   cloudAgentScratchpadCreate: CloudAgent;
   /** Promote a draft to a workspace project without deploying it. */
@@ -2792,7 +2852,7 @@ export type Mutation = {
   customDomainCreate: CustomDomain;
   /** Deletes a custom domain. */
   customDomainDelete: Scalars['Boolean']['output'];
-  /** Issues a new certificate */
+  /** Requests a new certificate for a custom domain. Refused while the current certificate is valid for more than 30 days, and within 15 minutes of the previous request for the domain. */
   customDomainIssueCertificate: Scalars['Boolean']['output'];
   /** Updates a custom domain. */
   customDomainUpdate: Scalars['Boolean']['output'];
@@ -2816,6 +2876,8 @@ export type Mutation = {
   deploymentRestart: Scalars['Boolean']['output'];
   /** Rolls back to a deployment. */
   deploymentRollback: Scalars['Boolean']['output'];
+  /** Puts a Serverless deployment to sleep now, as an idle one sleeps. The next request wakes it. */
+  deploymentSleep: Scalars['Boolean']['output'];
   /** Stops a deployment. */
   deploymentStop: Scalars['Boolean']['output'];
   /** Creates a deployment trigger. */
@@ -3038,6 +3100,8 @@ export type Mutation = {
    * @deprecated Use sandbox.exec() in the Railway SDK or `railway sandbox exec` in the CLI.
    */
   sandboxExec: SandboxExecResult;
+  /** Copy a running sandbox count times from one moment: its disk is captured once and every copy boots from that capture. Nothing is saved, and the source keeps running. Returns once the copies exist; each reports its own status and failureReason. */
+  sandboxFork: Array<Sandbox>;
   /** Extend a sandbox's lifetime. */
   sandboxHeartbeat?: Maybe<Sandbox>;
   /** Build a sandbox template into a bootable checkpoint. */
@@ -3343,6 +3407,7 @@ export type MutationBucketCredentialsResetArgs = {
   bucketId: Scalars['String']['input'];
   environmentId: Scalars['String']['input'];
   projectId: Scalars['String']['input'];
+  readOnly?: InputMaybe<Scalars['Boolean']['input']>;
   redeployDependents?: InputMaybe<Scalars['Boolean']['input']>;
 };
 
@@ -3453,6 +3518,17 @@ export type MutationCloudAgentHarnessTokenArgs = {
 export type MutationCloudAgentMarkSeenArgs = {
   cloudAgentId: Scalars['ID']['input'];
   sessionId?: InputMaybe<Scalars['String']['input']>;
+};
+
+
+export type MutationCloudAgentOutputNameArgs = {
+  ask: Scalars['String']['input'];
+  chatName?: InputMaybe<Scalars['String']['input']>;
+  cloudAgentId: Scalars['ID']['input'];
+  plan?: InputMaybe<Array<Scalars['String']['input']>>;
+  reply?: InputMaybe<Scalars['String']['input']>;
+  sessionId: Scalars['String']['input'];
+  turnKey: Scalars['String']['input'];
 };
 
 
@@ -3590,6 +3666,11 @@ export type MutationDeploymentRestartArgs = {
 
 
 export type MutationDeploymentRollbackArgs = {
+  id: Scalars['String']['input'];
+};
+
+
+export type MutationDeploymentSleepArgs = {
   id: Scalars['String']['input'];
 };
 
@@ -4160,6 +4241,11 @@ export type MutationSandboxExecArgs = {
   environmentId: Scalars['String']['input'];
   id: Scalars['String']['input'];
   timeoutSec?: InputMaybe<Scalars['Int']['input']>;
+};
+
+
+export type MutationSandboxForkArgs = {
+  input: SandboxForkInput;
 };
 
 
@@ -5196,6 +5282,8 @@ export type PlatformFeatureFlag =
   | 'DEMO_PERCENTAGE_ROLLOUT'
   | 'DEPLOYMENT_ARCHIVE_PRODUCE'
   | 'DEPLOYMENT_DIAGNOSIS_KILLSWITCH'
+  | 'DEPLOYMENT_RETENTION_ARCHIVE'
+  | 'DEPLOYMENT_RETENTION_SEED'
   | 'DEPLOY_SUPERSEDE_ON_PUSH'
   | 'DEV_STUDIO'
   | 'DEV_STUDIO_ANON_PROVISIONS'
@@ -5205,8 +5293,13 @@ export type PlatformFeatureFlag =
   | 'ENVIRONMENT_PATCH_ARCHIVE_PRODUCE'
   | 'ENVIRONMENT_PATCH_ARCHIVE_READ'
   | 'ENVIRONMENT_PATCH_ARCHIVE_READ_SIMULATE'
+  | 'ENVIRONMENT_PATCH_PRUNE'
+  | 'GEMINI_DECISIONS_ROLLOUT'
+  | 'INBOUND_HOOKS_RECEIVER'
   | 'KAFKA_EPHEMERAL_ENVIRONMENT_UPDATES'
+  | 'LIVENESS_DEFAULT_ON'
   | 'LOGS_LONG_WINDOW_CHUNKING'
+  | 'MANAGED_VOLUME_MIGRATION_KILLSWITCH'
   | 'MCP_OAUTH_AUDIENCE_ENFORCE'
   | 'MCP_OAUTH_CIMD'
   | 'MCP_OAUTH_SCOPE_CHALLENGES'
@@ -5226,9 +5319,15 @@ export type PlatformFeatureFlag =
   | 'RADAR_DNS_ANON_ENFORCEMENT'
   | 'RADAR_HTTP_PATTERN_DETECTION'
   | 'RADAR_SIGNUP_ENFORCE'
+  | 'RAILQL_GET_LOGS_NUDGE'
+  | 'RAILQL_HIDE_OLD_MCP_TOOLS'
   | 'RAILQL_ROLLOUT'
+  | 'RBS_FREE_PLAN_DEFAULT'
+  | 'RBS_HOBBY_PLAN_DEFAULT'
+  | 'RBS_PRO_PLAN_DEFAULT'
   | 'RELAY_SPEND_RESERVATION_KILLSWITCH'
   | 'RESTRICTED_SOURCE_REUSE_ENFORCE'
+  | 'RESTRICTED_WORKSPACE_API_ENFORCE'
   | 'RESTRICTION_ABUSE_QUEUE'
   | 'SECRETS_SHADOW_COMPARE_SAMPLE'
   | 'SECRET_SCANNING_EMAIL'
@@ -6077,7 +6176,7 @@ export type Query = {
   bucketInstanceDetails?: Maybe<BucketInstanceDetails>;
   /** Get the S3-compatible credentials for a bucket */
   bucketS3Credentials: Array<BucketS3CompatibleCredentials>;
-  /** Fetch logs for a build */
+  /** Fetch logs for a build. Prefer `railqlQuery` (RailQL), which reads the same data with filtering, aggregation and paging: pass the environment's `environmentId` and a query such as `build_logs{deployment=<id>}`. See https://docs.railway.com/observability/railql */
   buildLogs: Array<Log>;
   /** Preview a canvas layout merge from one environment to another. Returns the merged state and the mutations needed to reach it. */
   canvasViewMergePreview: CanvasViewMergePreview;
@@ -6093,6 +6192,8 @@ export type Query = {
   cloudAgentCheckpoints: QueryCloudAgentCheckpointsConnection;
   /** Shell and exec sessions running on a cloud agent's VM that you can reconnect to. Null if the agent has no running machine. */
   cloudAgentConsoleSessions?: Maybe<QueryCloudAgentConsoleSessionsConnection>;
+  /** The names of a chat's outputs, each turn that put something out, as cloudAgentOutputName gave them. Requires permission to manage the agent. */
+  cloudAgentOutputNames: Array<CloudAgentOutputName>;
   /** Read a task turn without waking the VM: the latest on the agent/session, or taskId's. */
   cloudAgentTask: CloudAgentTaskResult;
   /** The models a task in this environment can run on, and the default a new conversation starts on. */
@@ -6115,7 +6216,7 @@ export type Query = {
   deploymentEvents: QueryDeploymentEventsConnection;
   /** Get the deployment instance executions for a deployment. */
   deploymentInstanceExecutions: QueryDeploymentInstanceExecutionsConnection;
-  /** Fetch logs for a deployment */
+  /** Fetch logs for a deployment. Prefer `railqlQuery` (RailQL), which reads the same data with filtering, aggregation and paging: pass the environment's `environmentId` and a query such as `logs{deployment=<id>}`. See https://docs.railway.com/observability/railql */
   deploymentLogs: Array<Log>;
   /** Find a single DeploymentSnapshot */
   deploymentSnapshot?: Maybe<DeploymentSnapshot>;
@@ -6125,7 +6226,7 @@ export type Query = {
   deployments: QueryDeploymentsConnection;
   /** The cloud agent `ssh dev.new` lands you in, or null when the next connection will create one. */
   devNewLandingTarget?: Maybe<CloudAgent>;
-  /** Fetch individual DNS query logs for an environment */
+  /** Fetch individual DNS query logs for an environment. Prefer `railqlQuery` (RailQL), which reads the same data with filtering, aggregation and paging: pass the environment's `environmentId` and a query such as `dns{service=api}`. See https://docs.railway.com/observability/railql */
   dnsQueryLogs: Array<DnsQueryLog>;
   /**
    * Domain with status
@@ -6148,7 +6249,7 @@ export type Query = {
   environmentHasLegacyStaticEgress: Scalars['Boolean']['output'];
   /** Settled history for an environment (system events + terminal operations), newest first. Cursor-paginated. */
   environmentHistory: ProjectHistoryConnection;
-  /** Fetch logs for a project environment. Build logs are excluded unless a snapshot ID is explicitly provided in the filter */
+  /** Fetch logs for a project environment. Build logs are excluded unless a snapshot ID is explicitly provided in the filter. Prefer `railqlQuery` (RailQL), which reads the same data with filtering, aggregation and paging: pass the environment's `environmentId` and a query such as `logs{service=api level=error}`. See https://docs.railway.com/observability/railql */
   environmentLogs: Array<Log>;
   /** Get a single environment patch by ID */
   environmentPatch: EnvironmentPatch;
@@ -6188,13 +6289,13 @@ export type Query = {
   githubRepos: Array<GitHubRepo>;
   /** Get a list of scopes the user has installed the installation to */
   githubWritableScopes: Array<Scalars['String']['output']>;
-  /** Get HTTP request duration metrics for a service (avg, p50, p90, p95, p99) */
+  /** Get HTTP request duration metrics for a service (avg, p50, p90, p95, p99). Prefer `railqlQuery` (RailQL), which reads the same data with filtering, aggregation and paging: pass the environment's `environmentId` and a query such as `http{service=api} rollup histogram(total_duration) | p95`. See https://docs.railway.com/observability/railql */
   httpDurationMetrics: HttpDurationMetricsResult;
-  /** Fetch HTTP logs for a deployment */
+  /** Fetch HTTP logs for a deployment. Prefer `railqlQuery` (RailQL), which reads the same data with filtering, aggregation and paging: pass the environment's `environmentId` and a query such as `http{deployment=<id>}`. See https://docs.railway.com/observability/railql */
   httpLogs: Array<HttpLog>;
-  /** Get HTTP request metrics for a service */
+  /** Get HTTP request metrics for a service. Prefer `railqlQuery` (RailQL), which reads the same data with filtering, aggregation and paging: pass the environment's `environmentId` and a query such as `http{service=api} rollup count`. See https://docs.railway.com/observability/railql */
   httpMetrics: HttpMetricsResult;
-  /** Get HTTP request metrics for a service, grouped by status code */
+  /** Get HTTP request metrics for a service, grouped by status code. Prefer `railqlQuery` (RailQL), which reads the same data with filtering, aggregation and paging: pass the environment's `environmentId` and a query such as `http{service=api} rollup count by http_status`. See https://docs.railway.com/observability/railql */
   httpMetricsGroupedByStatus: Array<HttpMetricsByStatusResult>;
   /** Get an invite code by the code */
   inviteCode: InviteCode;
@@ -6202,13 +6303,13 @@ export type Query = {
   loginSessionOrigin?: Maybe<LoginSessionOrigin>;
   /** Gets the authenticated user. */
   me: User;
-  /** Get metrics for a project, environment, and service */
+  /** Get metrics for a project, environment, and service. Prefer `railqlQuery` (RailQL), which reads the same data with filtering, aggregation and paging: pass the environment's `environmentId` and a query such as `metric railway.cpu.time{service=api} | sum | rate`. See https://docs.railway.com/observability/railql */
   metrics: Array<MetricsResult>;
   /** Cloud agents you own, across every project and environment you can reach. The dashboard can also request workspace Scratchpad agents. Answers "where are my agents" in one request; `cloudAgents` needs one call per environment. Machine fields (`status`, `domain`, `domains`) read the last observed state in batched queries, so selecting them across many environments is fine. */
   myCloudAgents: Array<CloudAgent>;
   /** The point-in-time window a MySQL service's binlog archive can restore to, resolved from the archive bucket: the oldest full backup (floor), the newest shipped binlog (ceiling) and every full backup's timestamp. archiveConfigured is false when the service carries no complete BINLOG_ARCHIVE_* contract. */
   mysqlPitrRestorableWindow: MysqlPitrRestorableWindow;
-  /** Fetch individual network flow logs for an environment */
+  /** Fetch individual network flow logs for an environment. Prefer `railqlQuery` (RailQL), which reads the same data with filtering, aggregation and paging: pass the environment's `environmentId` and a query such as `flows{service=api}`. See https://docs.railway.com/observability/railql */
   networkFlowLogs: Array<NetworkFlowLog>;
   /** Gets notification deliveries for the authenticated user */
   notificationDeliveries: QueryNotificationDeliveriesConnection;
@@ -6268,7 +6369,7 @@ export type Query = {
   projectsByIds: Array<Project>;
   /** Get public Railway stats. */
   publicStats: PublicStats;
-  /** Evaluates a RailQL expression over exactly one of an environment or a workspace. A query that fails to compile, resolve or run is an error with `extensions.code` `RAILQL_QUERY_ERROR` and its problems in `extensions.diagnostics`, each shaped like `RailqlDiagnostic`. A caller without RailQL gets `RAILQL_NOT_ENABLED` */
+  /** Evaluates a RailQL expression over exactly one of an environment or a workspace. A query that fails to compile, resolve or run is an error with `extensions.code` `RAILQL_QUERY_ERROR` and its problems in `extensions.diagnostics`, each shaped like `RailqlDiagnostic`. A workspace's usage needs the agent dashboard; a caller without it gets `RAILQL_NOT_ENABLED` */
   railqlQuery: RailqlResult;
   /** The metrics and event sources a RailQL query may reference, for exactly one of an environment or a workspace */
   railqlSchema: RailqlSchema;
@@ -6356,9 +6457,9 @@ export type Query = {
   templates: QueryTemplatesConnection;
   /** Count all published templates. */
   templatesCount: Scalars['Int']['output'];
-  /** The spans of one trace, oldest first. Only spans belonging to the environment are returned */
+  /** The spans of one trace, oldest first. Only spans belonging to the environment are returned. Prefer `railqlQuery` (RailQL), which reads the same data with filtering, aggregation and paging: pass the environment's `environmentId` and a query such as `spans{trace_id=<id>}`. See https://docs.railway.com/observability/railql */
   trace: Array<TraceSpan>;
-  /** Traces of an environment with at least one span matching the filter, newest first */
+  /** Traces of an environment with at least one span matching the filter, newest first. Prefer `railqlQuery` (RailQL), which reads the same data with filtering, aggregation and paging: pass the environment's `environmentId` and a query such as `traces{service=api}`. See https://docs.railway.com/observability/railql */
   traces: Array<TraceSummary>;
   /** Span activity per service of an environment within retention; a service absent from the list has produced no spans at all */
   tracingStatus: Array<ServiceTracingStatus>;
@@ -6462,6 +6563,7 @@ export type QueryBucketS3CredentialsArgs = {
   bucketId: Scalars['String']['input'];
   environmentId: Scalars['String']['input'];
   projectId: Scalars['String']['input'];
+  readOnly?: InputMaybe<Scalars['Boolean']['input']>;
 };
 
 
@@ -6520,6 +6622,12 @@ export type QueryCloudAgentConsoleSessionsArgs = {
 };
 
 
+export type QueryCloudAgentOutputNamesArgs = {
+  cloudAgentId: Scalars['ID']['input'];
+  sessionId: Scalars['String']['input'];
+};
+
+
 export type QueryCloudAgentTaskArgs = {
   cloudAgentId: Scalars['String']['input'];
   sessionId: Scalars['String']['input'];
@@ -6568,6 +6676,7 @@ export type QueryCustomDomainAvailableArgs = {
 
 export type QueryDatabasePasswordRotationProgressArgs = {
   environmentId: Scalars['String']['input'];
+  readOnly?: InputMaybe<Scalars['Boolean']['input']>;
   serviceId: Scalars['String']['input'];
 };
 
@@ -8450,20 +8559,31 @@ export type SshSignupTrial = {
 export type Sandbox = {
   __typename?: 'Sandbox';
   createdAt: Scalars['DateTime']['output'];
+  /** Minutes of inactivity before the sandbox is destroyed. 0 means it never idles out; null means unknown, including for a destroyed sandbox. */
+  destroyAfterIdleMinutes?: Maybe<Scalars['Int']['output']>;
   /** Railway-provided public HTTP domains whose routes have been published. */
   domains: Array<SandboxDomain>;
   environmentId: Scalars['String']['output'];
   /** Why the sandbox failed. Null unless it failed; an image pull failure stays reported after the sandbox is destroyed. */
   failureReason?: Maybe<SandboxFailureReason>;
   id: Scalars['ID']['output'];
-  /** Minutes of inactivity before the sandbox is destroyed. 0 means it never idles out; null means unknown, including for a destroyed sandbox. */
+  /**
+   * Minutes of inactivity before the sandbox is destroyed. 0 means it never idles out; null means unknown, including for a destroyed sandbox.
+   * @deprecated Use destroyAfterIdleMinutes.
+   */
   idleTimeoutMinutes?: Maybe<Scalars['Int']['output']>;
   /** The external registry image the sandbox booted from, as given at create (lowercased). Forks and checkpoint restores of it report null. Null for any other boot source. */
   image?: Maybe<Scalars['String']['output']>;
+  /** Unique among the environment's live sandboxes. Null when unnamed. */
+  name?: Maybe<Scalars['String']['output']>;
   networkIsolation: SandboxNetworkIsolation;
   /** Hostname on the environment's private network, e.g. <name>.railway.internal, reachable on any port from services in that environment. Null when the VM is isolated or its private endpoint isn't registered yet. */
   privateDomain?: Maybe<Scalars['String']['output']>;
   region: Scalars['String']['output'];
+  /** Minutes of inactivity before the sandbox sleeps, or null if it never sleeps. */
+  sleepAfterIdleMinutes?: Maybe<Scalars['Int']['output']>;
+  /** Whether the sandbox is asleep. A sleeping sandbox keeps status RUNNING and wakes on its next exec, SSH session or HTTP request. */
+  sleeping: Scalars['Boolean']['output'];
   status: SandboxStatus;
 };
 
@@ -8478,11 +8598,18 @@ export type SandboxCheckpoint = {
 };
 
 export type SandboxCreateInput = {
-  environmentId: Scalars['String']['input'];
   /** Minutes of inactivity before the sandbox is destroyed. Any value <= 0 means never idle out (plan-gated). Defaults to the plan's default idle timeout. */
+  destroyAfterIdleMinutes?: InputMaybe<Scalars['Int']['input']>;
+  environmentId: Scalars['String']['input'];
+  /**
+   * Minutes of inactivity before the sandbox is destroyed. Any value <= 0 means never idle out (plan-gated). Defaults to the plan's default idle timeout.
+   * @deprecated Use destroyAfterIdleMinutes.
+   */
   idleTimeoutMinutes?: InputMaybe<Scalars['Int']['input']>;
   /** Boot from an image in an external registry (e.g. python:3.12-slim). Mutually exclusive with template and sourceSandboxId. */
   image?: InputMaybe<Scalars['String']['input']>;
+  /** The sandbox's name: 1 to 63 letters, digits, dots, dashes or underscores, starting with a letter or digit. Unique among the environment's live sandboxes; a taken name is refused. */
+  name?: InputMaybe<Scalars['String']['input']>;
   /** Network access for the sandbox. Defaults to ISOLATED (no private network access). Public domains require PRIVATE to be selected explicitly. */
   networkIsolation?: InputMaybe<SandboxNetworkIsolation>;
   /** Railway-provided HTTP domains to publish, one per unique prefix and port. Supports up to 10 and requires explicitly selecting PRIVATE networking. Domain prefixes are generated when omitted. */
@@ -8493,6 +8620,8 @@ export type SandboxCreateInput = {
   registryCredentials?: InputMaybe<RegistryCredentialsInput>;
   /** Creation-time CPU and memory, including for forks and checkpoint restores. Each omitted or null field uses the workspace's sandbox default; explicit values must not exceed its independent VM maximum. */
   resources?: InputMaybe<SandboxResourcesInput>;
+  /** Minutes of inactivity before the sandbox sleeps until its next exec, SSH session or HTTP request. Must be less than destroyAfterIdleMinutes; omit to never sleep. */
+  sleepAfterIdleMinutes?: InputMaybe<Scalars['Int']['input']>;
   /** Fork an existing running sandbox in this environment. Mutually exclusive with template and image. */
   sourceSandboxId?: InputMaybe<Scalars['String']['input']>;
   template?: InputMaybe<SandboxTemplateInput>;
@@ -8545,6 +8674,22 @@ export type SandboxFailureReason =
   | 'IMAGE_UNSUPPORTED'
   /** Any other failure. */
   | 'UNKNOWN';
+
+export type SandboxForkInput = {
+  /** How many copies, 1 to 10. Defaults to 1. Refused when the plan's running sandboxes have no room for them all. */
+  count?: InputMaybe<Scalars['Int']['input']>;
+  environmentId: Scalars['String']['input'];
+  /** Retrying with the same key returns the same sandboxes and never forks again. The same key with a different request is refused with IDEMPOTENCY_CONFLICT. Kept for 24 hours. */
+  idempotencyKey?: InputMaybe<Scalars['String']['input']>;
+  /** Minutes of inactivity before each copy is destroyed. Any value <= 0 means never idle out (plan-gated). Defaults to the plan's default idle timeout. */
+  idleTimeoutMinutes?: InputMaybe<Scalars['Int']['input']>;
+  /** One copy is named this; several are named <name>-1 to <name>-<count>. 1 to 63 letters, digits, dots, dashes or underscores, starting with a letter or digit, derived names included. Defaults to <source name or short id>-fork-<n>, free in the environment. A taken or invalid name refuses the whole call before anything is copied. */
+  name?: InputMaybe<Scalars['String']['input']>;
+  /** CPU and memory for every copy. Each omitted or null field uses the workspace's sandbox default. */
+  resources?: InputMaybe<SandboxResourcesInput>;
+  /** The running sandbox to fork, in this environment. */
+  sandboxId: Scalars['String']['input'];
+};
 
 /** Controls a sandbox's access to the environment's private network. */
 export type SandboxNetworkIsolation =
@@ -8643,6 +8788,8 @@ export type Service = Node & {
   isRestricted: Scalars['Boolean']['output'];
   /** Null for an ordinary service. */
   kind?: Maybe<ServiceKind>;
+  /** Whether liveness checks run for this service: it has the LIVENESS_CHECKS flag or the LIVENESS_DEFAULT_ON rollout covers it. */
+  livenessEnabled: Scalars['Boolean']['output'];
   name: Scalars['String']['output'];
   /** The takedown notice blocking deployment, readable by workspace members and staff. Public-project visibility does not grant notice access. */
   pendingTakedownAcknowledgment?: Maybe<ServiceTakedownAcknowledgment>;
@@ -9213,7 +9360,7 @@ export type StaleWhileRevalidateInput = {
 
 export type Subscription = {
   __typename?: 'Subscription';
-  /** Stream logs for a build */
+  /** Stream logs for a build. Prefer the `railqlRows` subscription (RailQL), which streams the same data with filtering and paging: pass the environment's `environmentId` and a query such as `build_logs{deployment=<id>}`. See https://docs.railway.com/observability/railql */
   buildLogs: Array<Log>;
   /** Subscribe to updates for a specific deployment */
   deployment: Deployment;
@@ -9221,17 +9368,17 @@ export type Subscription = {
   deploymentEvents: DeploymentEvent;
   /** Subscribe to deployment instance executions for a specific deployment */
   deploymentInstanceExecutions: DeploymentInstanceExecution;
-  /** Stream logs for a deployment */
+  /** Stream logs for a deployment. Prefer the `railqlRows` subscription (RailQL), which streams the same data with filtering and paging: pass the environment's `environmentId` and a query such as `logs{deployment=<id>}`. See https://docs.railway.com/observability/railql */
   deploymentLogs: Array<Log>;
-  /** Stream individual DNS query logs for an environment */
+  /** Stream individual DNS query logs for an environment. Prefer the `railqlRows` subscription (RailQL), which streams the same data with filtering and paging: pass the environment's `environmentId` and a query such as `dns{service=api}`. See https://docs.railway.com/observability/railql */
   dnsQueryLogs: Array<DnsQueryLog>;
-  /** Stream logs for a project environment */
+  /** Stream logs for a project environment. Prefer the `railqlRows` subscription (RailQL), which streams the same data with filtering and paging: pass the environment's `environmentId` and a query such as `logs{service=api level=error}`. See https://docs.railway.com/observability/railql */
   environmentLogs: Array<Log>;
   /** Subscribe to updates for the staged patch for a single environment. */
   environmentStagedPatch: EnvironmentPatch;
-  /** Stream HTTP logs for a deployment */
+  /** Stream HTTP logs for a deployment. Prefer the `railqlRows` subscription (RailQL), which streams the same data with filtering and paging: pass the environment's `environmentId` and a query such as `http{deployment=<id>}`. See https://docs.railway.com/observability/railql */
   httpLogs: Array<HttpLog>;
-  /** Stream network flow logs for an environment */
+  /** Stream network flow logs for an environment. Prefer the `railqlRows` subscription (RailQL), which streams the same data with filtering and paging: pass the environment's `environmentId` and a query such as `flows{service=api}`. See https://docs.railway.com/observability/railql */
   networkFlowLogs: Array<NetworkFlowLog>;
   /** Subscribe to notification delivery updates (created and resolved) for the authenticated user */
   notificationDeliveryUpdated: NotificationDeliveryUpdate;
@@ -9296,6 +9443,8 @@ export type SubscriptionEnvironmentLogsArgs = {
 
 
 export type SubscriptionEnvironmentStagedPatchArgs = {
+  chatId?: InputMaybe<Scalars['String']['input']>;
+  cloudAgentId?: InputMaybe<Scalars['String']['input']>;
   environmentId: Scalars['String']['input'];
 };
 
@@ -10603,7 +10752,7 @@ export type RailwayProjectTokenQueryVariables = Exact<{ [key: string]: never; }>
 
 export type RailwayProjectTokenQuery = { __typename?: 'Query', projectToken: { __typename?: 'ProjectToken', projectId: string, environmentId: string } };
 
-export type RailwaySandboxFieldsFragment = { __typename?: 'Sandbox', id: string, status: SandboxStatus, networkIsolation: SandboxNetworkIsolation, environmentId: string, region: string, idleTimeoutMinutes?: number | null, createdAt: string, image?: string | null, failureReason?: SandboxFailureReason | null, domains: Array<{ __typename?: 'SandboxDomain', prefix: string, port: number, domain: string }> };
+export type RailwaySandboxFieldsFragment = { __typename?: 'Sandbox', id: string, status: SandboxStatus, networkIsolation: SandboxNetworkIsolation, environmentId: string, region: string, sleeping: boolean, sleepAfterIdleMinutes?: number | null, destroyAfterIdleMinutes?: number | null, createdAt: string, image?: string | null, failureReason?: SandboxFailureReason | null, domains: Array<{ __typename?: 'SandboxDomain', prefix: string, port: number, domain: string }> };
 
 export type RailwaySandboxQueryVariables = Exact<{
   environmentId: Scalars['String']['input'];
@@ -10611,7 +10760,7 @@ export type RailwaySandboxQueryVariables = Exact<{
 }>;
 
 
-export type RailwaySandboxQuery = { __typename?: 'Query', sandbox?: { __typename?: 'Sandbox', id: string, status: SandboxStatus, networkIsolation: SandboxNetworkIsolation, environmentId: string, region: string, idleTimeoutMinutes?: number | null, createdAt: string, image?: string | null, failureReason?: SandboxFailureReason | null, domains: Array<{ __typename?: 'SandboxDomain', prefix: string, port: number, domain: string }> } | null };
+export type RailwaySandboxQuery = { __typename?: 'Query', sandbox?: { __typename?: 'Sandbox', id: string, status: SandboxStatus, networkIsolation: SandboxNetworkIsolation, environmentId: string, region: string, sleeping: boolean, sleepAfterIdleMinutes?: number | null, destroyAfterIdleMinutes?: number | null, createdAt: string, image?: string | null, failureReason?: SandboxFailureReason | null, domains: Array<{ __typename?: 'SandboxDomain', prefix: string, port: number, domain: string }> } | null };
 
 export type RailwaySandboxesQueryVariables = Exact<{
   environmentId: Scalars['String']['input'];
@@ -10622,14 +10771,14 @@ export type RailwaySandboxesQueryVariables = Exact<{
 }>;
 
 
-export type RailwaySandboxesQuery = { __typename?: 'Query', sandboxes: { __typename?: 'QuerySandboxesConnection', edges: Array<{ __typename?: 'QuerySandboxesConnectionEdge', node: { __typename?: 'Sandbox', id: string, status: SandboxStatus, networkIsolation: SandboxNetworkIsolation, environmentId: string, region: string, idleTimeoutMinutes?: number | null, createdAt: string, image?: string | null, failureReason?: SandboxFailureReason | null, domains: Array<{ __typename?: 'SandboxDomain', prefix: string, port: number, domain: string }> } }>, pageInfo: { __typename?: 'PageInfo', hasNextPage: boolean, endCursor?: string | null } } };
+export type RailwaySandboxesQuery = { __typename?: 'Query', sandboxes: { __typename?: 'QuerySandboxesConnection', edges: Array<{ __typename?: 'QuerySandboxesConnectionEdge', node: { __typename?: 'Sandbox', id: string, status: SandboxStatus, networkIsolation: SandboxNetworkIsolation, environmentId: string, region: string, sleeping: boolean, sleepAfterIdleMinutes?: number | null, destroyAfterIdleMinutes?: number | null, createdAt: string, image?: string | null, failureReason?: SandboxFailureReason | null, domains: Array<{ __typename?: 'SandboxDomain', prefix: string, port: number, domain: string }> } }>, pageInfo: { __typename?: 'PageInfo', hasNextPage: boolean, endCursor?: string | null } } };
 
 export type RailwaySandboxCreateMutationVariables = Exact<{
   input: SandboxCreateInput;
 }>;
 
 
-export type RailwaySandboxCreateMutation = { __typename?: 'Mutation', sandboxCreate: { __typename?: 'Sandbox', id: string, status: SandboxStatus, networkIsolation: SandboxNetworkIsolation, environmentId: string, region: string, idleTimeoutMinutes?: number | null, createdAt: string, image?: string | null, failureReason?: SandboxFailureReason | null, domains: Array<{ __typename?: 'SandboxDomain', prefix: string, port: number, domain: string }> } };
+export type RailwaySandboxCreateMutation = { __typename?: 'Mutation', sandboxCreate: { __typename?: 'Sandbox', id: string, status: SandboxStatus, networkIsolation: SandboxNetworkIsolation, environmentId: string, region: string, sleeping: boolean, sleepAfterIdleMinutes?: number | null, destroyAfterIdleMinutes?: number | null, createdAt: string, image?: string | null, failureReason?: SandboxFailureReason | null, domains: Array<{ __typename?: 'SandboxDomain', prefix: string, port: number, domain: string }> } };
 
 export type RailwaySandboxDestroyMutationVariables = Exact<{
   id: Scalars['String']['input'];
@@ -10637,7 +10786,7 @@ export type RailwaySandboxDestroyMutationVariables = Exact<{
 }>;
 
 
-export type RailwaySandboxDestroyMutation = { __typename?: 'Mutation', sandboxDestroy?: { __typename?: 'Sandbox', id: string, status: SandboxStatus, networkIsolation: SandboxNetworkIsolation, environmentId: string, region: string, idleTimeoutMinutes?: number | null, createdAt: string, image?: string | null, failureReason?: SandboxFailureReason | null, domains: Array<{ __typename?: 'SandboxDomain', prefix: string, port: number, domain: string }> } | null };
+export type RailwaySandboxDestroyMutation = { __typename?: 'Mutation', sandboxDestroy?: { __typename?: 'Sandbox', id: string, status: SandboxStatus, networkIsolation: SandboxNetworkIsolation, environmentId: string, region: string, sleeping: boolean, sleepAfterIdleMinutes?: number | null, destroyAfterIdleMinutes?: number | null, createdAt: string, image?: string | null, failureReason?: SandboxFailureReason | null, domains: Array<{ __typename?: 'SandboxDomain', prefix: string, port: number, domain: string }> } | null };
 
 export type RailwaySandboxHeartbeatMutationVariables = Exact<{
   id: Scalars['String']['input'];
@@ -10645,7 +10794,7 @@ export type RailwaySandboxHeartbeatMutationVariables = Exact<{
 }>;
 
 
-export type RailwaySandboxHeartbeatMutation = { __typename?: 'Mutation', sandboxHeartbeat?: { __typename?: 'Sandbox', id: string, status: SandboxStatus, networkIsolation: SandboxNetworkIsolation, environmentId: string, region: string, idleTimeoutMinutes?: number | null, createdAt: string, image?: string | null, failureReason?: SandboxFailureReason | null, domains: Array<{ __typename?: 'SandboxDomain', prefix: string, port: number, domain: string }> } | null };
+export type RailwaySandboxHeartbeatMutation = { __typename?: 'Mutation', sandboxHeartbeat?: { __typename?: 'Sandbox', id: string, status: SandboxStatus, networkIsolation: SandboxNetworkIsolation, environmentId: string, region: string, sleeping: boolean, sleepAfterIdleMinutes?: number | null, destroyAfterIdleMinutes?: number | null, createdAt: string, image?: string | null, failureReason?: SandboxFailureReason | null, domains: Array<{ __typename?: 'SandboxDomain', prefix: string, port: number, domain: string }> } | null };
 
 export type RailwaySandboxTemplateBuildFieldsFragment = { __typename?: 'SandboxTemplateBuild', id: string, status: SandboxTemplateBuildStatus, environmentId: string };
 
@@ -10728,16 +10877,16 @@ export type RailwayGenerateShellTokenMutationVariables = Exact<{
 
 export type RailwayGenerateShellTokenMutation = { __typename?: 'Mutation', generateShellToken: string };
 
-export const RailwaySandboxFieldsFragmentDoc = {"kind":"Document","definitions":[{"kind":"FragmentDefinition","name":{"kind":"Name","value":"RailwaySandboxFields"},"typeCondition":{"kind":"NamedType","name":{"kind":"Name","value":"Sandbox"}},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"status"}},{"kind":"Field","name":{"kind":"Name","value":"networkIsolation"}},{"kind":"Field","name":{"kind":"Name","value":"domains"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"prefix"}},{"kind":"Field","name":{"kind":"Name","value":"port"}},{"kind":"Field","name":{"kind":"Name","value":"domain"}}]}},{"kind":"Field","name":{"kind":"Name","value":"environmentId"}},{"kind":"Field","name":{"kind":"Name","value":"region"}},{"kind":"Field","name":{"kind":"Name","value":"idleTimeoutMinutes"}},{"kind":"Field","name":{"kind":"Name","value":"createdAt"}},{"kind":"Field","name":{"kind":"Name","value":"image"}},{"kind":"Field","name":{"kind":"Name","value":"failureReason"}}]}}]} as unknown as DocumentNode<RailwaySandboxFieldsFragment, unknown>;
+export const RailwaySandboxFieldsFragmentDoc = {"kind":"Document","definitions":[{"kind":"FragmentDefinition","name":{"kind":"Name","value":"RailwaySandboxFields"},"typeCondition":{"kind":"NamedType","name":{"kind":"Name","value":"Sandbox"}},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"status"}},{"kind":"Field","name":{"kind":"Name","value":"networkIsolation"}},{"kind":"Field","name":{"kind":"Name","value":"domains"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"prefix"}},{"kind":"Field","name":{"kind":"Name","value":"port"}},{"kind":"Field","name":{"kind":"Name","value":"domain"}}]}},{"kind":"Field","name":{"kind":"Name","value":"environmentId"}},{"kind":"Field","name":{"kind":"Name","value":"region"}},{"kind":"Field","name":{"kind":"Name","value":"sleeping"}},{"kind":"Field","name":{"kind":"Name","value":"sleepAfterIdleMinutes"}},{"kind":"Field","name":{"kind":"Name","value":"destroyAfterIdleMinutes"}},{"kind":"Field","name":{"kind":"Name","value":"createdAt"}},{"kind":"Field","name":{"kind":"Name","value":"image"}},{"kind":"Field","name":{"kind":"Name","value":"failureReason"}}]}}]} as unknown as DocumentNode<RailwaySandboxFieldsFragment, unknown>;
 export const RailwaySandboxTemplateBuildFieldsFragmentDoc = {"kind":"Document","definitions":[{"kind":"FragmentDefinition","name":{"kind":"Name","value":"RailwaySandboxTemplateBuildFields"},"typeCondition":{"kind":"NamedType","name":{"kind":"Name","value":"SandboxTemplateBuild"}},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"status"}},{"kind":"Field","name":{"kind":"Name","value":"environmentId"}}]}}]} as unknown as DocumentNode<RailwaySandboxTemplateBuildFieldsFragment, unknown>;
 export const RailwaySandboxCheckpointFieldsFragmentDoc = {"kind":"Document","definitions":[{"kind":"FragmentDefinition","name":{"kind":"Name","value":"RailwaySandboxCheckpointFields"},"typeCondition":{"kind":"NamedType","name":{"kind":"Name","value":"SandboxCheckpoint"}},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"key"}},{"kind":"Field","name":{"kind":"Name","value":"environmentId"}},{"kind":"Field","name":{"kind":"Name","value":"createdAt"}}]}}]} as unknown as DocumentNode<RailwaySandboxCheckpointFieldsFragment, unknown>;
 export const RailwaySandboxSessionFieldsFragmentDoc = {"kind":"Document","definitions":[{"kind":"FragmentDefinition","name":{"kind":"Name","value":"RailwaySandboxSessionFields"},"typeCondition":{"kind":"NamedType","name":{"kind":"Name","value":"SandboxSession"}},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"name"}},{"kind":"Field","name":{"kind":"Name","value":"kind"}},{"kind":"Field","name":{"kind":"Name","value":"runState"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"running"}},{"kind":"Field","name":{"kind":"Name","value":"exitCode"}},{"kind":"Field","name":{"kind":"Name","value":"exitedAt"}}]}},{"kind":"Field","name":{"kind":"Name","value":"attached"}},{"kind":"Field","name":{"kind":"Name","value":"command"}},{"kind":"Field","name":{"kind":"Name","value":"foregroundActive"}},{"kind":"Field","name":{"kind":"Name","value":"createdAt"}}]}}]} as unknown as DocumentNode<RailwaySandboxSessionFieldsFragment, unknown>;
 export const RailwayProjectTokenDocument = {"kind":"Document","definitions":[{"kind":"OperationDefinition","operation":"query","name":{"kind":"Name","value":"RailwayProjectToken"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"projectToken"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"projectId"}},{"kind":"Field","name":{"kind":"Name","value":"environmentId"}}]}}]}}]} as unknown as DocumentNode<RailwayProjectTokenQuery, RailwayProjectTokenQueryVariables>;
-export const RailwaySandboxDocument = {"kind":"Document","definitions":[{"kind":"OperationDefinition","operation":"query","name":{"kind":"Name","value":"RailwaySandbox"},"variableDefinitions":[{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"environmentId"}},"type":{"kind":"NonNullType","type":{"kind":"NamedType","name":{"kind":"Name","value":"String"}}}},{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"id"}},"type":{"kind":"NonNullType","type":{"kind":"NamedType","name":{"kind":"Name","value":"String"}}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"sandbox"},"arguments":[{"kind":"Argument","name":{"kind":"Name","value":"environmentId"},"value":{"kind":"Variable","name":{"kind":"Name","value":"environmentId"}}},{"kind":"Argument","name":{"kind":"Name","value":"id"},"value":{"kind":"Variable","name":{"kind":"Name","value":"id"}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"FragmentSpread","name":{"kind":"Name","value":"RailwaySandboxFields"}}]}}]}},{"kind":"FragmentDefinition","name":{"kind":"Name","value":"RailwaySandboxFields"},"typeCondition":{"kind":"NamedType","name":{"kind":"Name","value":"Sandbox"}},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"status"}},{"kind":"Field","name":{"kind":"Name","value":"networkIsolation"}},{"kind":"Field","name":{"kind":"Name","value":"domains"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"prefix"}},{"kind":"Field","name":{"kind":"Name","value":"port"}},{"kind":"Field","name":{"kind":"Name","value":"domain"}}]}},{"kind":"Field","name":{"kind":"Name","value":"environmentId"}},{"kind":"Field","name":{"kind":"Name","value":"region"}},{"kind":"Field","name":{"kind":"Name","value":"idleTimeoutMinutes"}},{"kind":"Field","name":{"kind":"Name","value":"createdAt"}},{"kind":"Field","name":{"kind":"Name","value":"image"}},{"kind":"Field","name":{"kind":"Name","value":"failureReason"}}]}}]} as unknown as DocumentNode<RailwaySandboxQuery, RailwaySandboxQueryVariables>;
-export const RailwaySandboxesDocument = {"kind":"Document","definitions":[{"kind":"OperationDefinition","operation":"query","name":{"kind":"Name","value":"RailwaySandboxes"},"variableDefinitions":[{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"environmentId"}},"type":{"kind":"NonNullType","type":{"kind":"NamedType","name":{"kind":"Name","value":"String"}}}},{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"first"}},"type":{"kind":"NamedType","name":{"kind":"Name","value":"Int"}}},{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"after"}},"type":{"kind":"NamedType","name":{"kind":"Name","value":"String"}}},{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"before"}},"type":{"kind":"NamedType","name":{"kind":"Name","value":"String"}}},{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"last"}},"type":{"kind":"NamedType","name":{"kind":"Name","value":"Int"}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"sandboxes"},"arguments":[{"kind":"Argument","name":{"kind":"Name","value":"environmentId"},"value":{"kind":"Variable","name":{"kind":"Name","value":"environmentId"}}},{"kind":"Argument","name":{"kind":"Name","value":"first"},"value":{"kind":"Variable","name":{"kind":"Name","value":"first"}}},{"kind":"Argument","name":{"kind":"Name","value":"after"},"value":{"kind":"Variable","name":{"kind":"Name","value":"after"}}},{"kind":"Argument","name":{"kind":"Name","value":"before"},"value":{"kind":"Variable","name":{"kind":"Name","value":"before"}}},{"kind":"Argument","name":{"kind":"Name","value":"last"},"value":{"kind":"Variable","name":{"kind":"Name","value":"last"}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"edges"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"node"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"FragmentSpread","name":{"kind":"Name","value":"RailwaySandboxFields"}}]}}]}},{"kind":"Field","name":{"kind":"Name","value":"pageInfo"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"hasNextPage"}},{"kind":"Field","name":{"kind":"Name","value":"endCursor"}}]}}]}}]}},{"kind":"FragmentDefinition","name":{"kind":"Name","value":"RailwaySandboxFields"},"typeCondition":{"kind":"NamedType","name":{"kind":"Name","value":"Sandbox"}},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"status"}},{"kind":"Field","name":{"kind":"Name","value":"networkIsolation"}},{"kind":"Field","name":{"kind":"Name","value":"domains"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"prefix"}},{"kind":"Field","name":{"kind":"Name","value":"port"}},{"kind":"Field","name":{"kind":"Name","value":"domain"}}]}},{"kind":"Field","name":{"kind":"Name","value":"environmentId"}},{"kind":"Field","name":{"kind":"Name","value":"region"}},{"kind":"Field","name":{"kind":"Name","value":"idleTimeoutMinutes"}},{"kind":"Field","name":{"kind":"Name","value":"createdAt"}},{"kind":"Field","name":{"kind":"Name","value":"image"}},{"kind":"Field","name":{"kind":"Name","value":"failureReason"}}]}}]} as unknown as DocumentNode<RailwaySandboxesQuery, RailwaySandboxesQueryVariables>;
-export const RailwaySandboxCreateDocument = {"kind":"Document","definitions":[{"kind":"OperationDefinition","operation":"mutation","name":{"kind":"Name","value":"RailwaySandboxCreate"},"variableDefinitions":[{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"input"}},"type":{"kind":"NonNullType","type":{"kind":"NamedType","name":{"kind":"Name","value":"SandboxCreateInput"}}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"sandboxCreate"},"arguments":[{"kind":"Argument","name":{"kind":"Name","value":"input"},"value":{"kind":"Variable","name":{"kind":"Name","value":"input"}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"FragmentSpread","name":{"kind":"Name","value":"RailwaySandboxFields"}}]}}]}},{"kind":"FragmentDefinition","name":{"kind":"Name","value":"RailwaySandboxFields"},"typeCondition":{"kind":"NamedType","name":{"kind":"Name","value":"Sandbox"}},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"status"}},{"kind":"Field","name":{"kind":"Name","value":"networkIsolation"}},{"kind":"Field","name":{"kind":"Name","value":"domains"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"prefix"}},{"kind":"Field","name":{"kind":"Name","value":"port"}},{"kind":"Field","name":{"kind":"Name","value":"domain"}}]}},{"kind":"Field","name":{"kind":"Name","value":"environmentId"}},{"kind":"Field","name":{"kind":"Name","value":"region"}},{"kind":"Field","name":{"kind":"Name","value":"idleTimeoutMinutes"}},{"kind":"Field","name":{"kind":"Name","value":"createdAt"}},{"kind":"Field","name":{"kind":"Name","value":"image"}},{"kind":"Field","name":{"kind":"Name","value":"failureReason"}}]}}]} as unknown as DocumentNode<RailwaySandboxCreateMutation, RailwaySandboxCreateMutationVariables>;
-export const RailwaySandboxDestroyDocument = {"kind":"Document","definitions":[{"kind":"OperationDefinition","operation":"mutation","name":{"kind":"Name","value":"RailwaySandboxDestroy"},"variableDefinitions":[{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"id"}},"type":{"kind":"NonNullType","type":{"kind":"NamedType","name":{"kind":"Name","value":"String"}}}},{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"environmentId"}},"type":{"kind":"NonNullType","type":{"kind":"NamedType","name":{"kind":"Name","value":"String"}}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"sandboxDestroy"},"arguments":[{"kind":"Argument","name":{"kind":"Name","value":"id"},"value":{"kind":"Variable","name":{"kind":"Name","value":"id"}}},{"kind":"Argument","name":{"kind":"Name","value":"environmentId"},"value":{"kind":"Variable","name":{"kind":"Name","value":"environmentId"}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"FragmentSpread","name":{"kind":"Name","value":"RailwaySandboxFields"}}]}}]}},{"kind":"FragmentDefinition","name":{"kind":"Name","value":"RailwaySandboxFields"},"typeCondition":{"kind":"NamedType","name":{"kind":"Name","value":"Sandbox"}},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"status"}},{"kind":"Field","name":{"kind":"Name","value":"networkIsolation"}},{"kind":"Field","name":{"kind":"Name","value":"domains"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"prefix"}},{"kind":"Field","name":{"kind":"Name","value":"port"}},{"kind":"Field","name":{"kind":"Name","value":"domain"}}]}},{"kind":"Field","name":{"kind":"Name","value":"environmentId"}},{"kind":"Field","name":{"kind":"Name","value":"region"}},{"kind":"Field","name":{"kind":"Name","value":"idleTimeoutMinutes"}},{"kind":"Field","name":{"kind":"Name","value":"createdAt"}},{"kind":"Field","name":{"kind":"Name","value":"image"}},{"kind":"Field","name":{"kind":"Name","value":"failureReason"}}]}}]} as unknown as DocumentNode<RailwaySandboxDestroyMutation, RailwaySandboxDestroyMutationVariables>;
-export const RailwaySandboxHeartbeatDocument = {"kind":"Document","definitions":[{"kind":"OperationDefinition","operation":"mutation","name":{"kind":"Name","value":"RailwaySandboxHeartbeat"},"variableDefinitions":[{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"id"}},"type":{"kind":"NonNullType","type":{"kind":"NamedType","name":{"kind":"Name","value":"String"}}}},{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"environmentId"}},"type":{"kind":"NonNullType","type":{"kind":"NamedType","name":{"kind":"Name","value":"String"}}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"sandboxHeartbeat"},"arguments":[{"kind":"Argument","name":{"kind":"Name","value":"id"},"value":{"kind":"Variable","name":{"kind":"Name","value":"id"}}},{"kind":"Argument","name":{"kind":"Name","value":"environmentId"},"value":{"kind":"Variable","name":{"kind":"Name","value":"environmentId"}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"FragmentSpread","name":{"kind":"Name","value":"RailwaySandboxFields"}}]}}]}},{"kind":"FragmentDefinition","name":{"kind":"Name","value":"RailwaySandboxFields"},"typeCondition":{"kind":"NamedType","name":{"kind":"Name","value":"Sandbox"}},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"status"}},{"kind":"Field","name":{"kind":"Name","value":"networkIsolation"}},{"kind":"Field","name":{"kind":"Name","value":"domains"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"prefix"}},{"kind":"Field","name":{"kind":"Name","value":"port"}},{"kind":"Field","name":{"kind":"Name","value":"domain"}}]}},{"kind":"Field","name":{"kind":"Name","value":"environmentId"}},{"kind":"Field","name":{"kind":"Name","value":"region"}},{"kind":"Field","name":{"kind":"Name","value":"idleTimeoutMinutes"}},{"kind":"Field","name":{"kind":"Name","value":"createdAt"}},{"kind":"Field","name":{"kind":"Name","value":"image"}},{"kind":"Field","name":{"kind":"Name","value":"failureReason"}}]}}]} as unknown as DocumentNode<RailwaySandboxHeartbeatMutation, RailwaySandboxHeartbeatMutationVariables>;
+export const RailwaySandboxDocument = {"kind":"Document","definitions":[{"kind":"OperationDefinition","operation":"query","name":{"kind":"Name","value":"RailwaySandbox"},"variableDefinitions":[{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"environmentId"}},"type":{"kind":"NonNullType","type":{"kind":"NamedType","name":{"kind":"Name","value":"String"}}}},{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"id"}},"type":{"kind":"NonNullType","type":{"kind":"NamedType","name":{"kind":"Name","value":"String"}}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"sandbox"},"arguments":[{"kind":"Argument","name":{"kind":"Name","value":"environmentId"},"value":{"kind":"Variable","name":{"kind":"Name","value":"environmentId"}}},{"kind":"Argument","name":{"kind":"Name","value":"id"},"value":{"kind":"Variable","name":{"kind":"Name","value":"id"}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"FragmentSpread","name":{"kind":"Name","value":"RailwaySandboxFields"}}]}}]}},{"kind":"FragmentDefinition","name":{"kind":"Name","value":"RailwaySandboxFields"},"typeCondition":{"kind":"NamedType","name":{"kind":"Name","value":"Sandbox"}},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"status"}},{"kind":"Field","name":{"kind":"Name","value":"networkIsolation"}},{"kind":"Field","name":{"kind":"Name","value":"domains"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"prefix"}},{"kind":"Field","name":{"kind":"Name","value":"port"}},{"kind":"Field","name":{"kind":"Name","value":"domain"}}]}},{"kind":"Field","name":{"kind":"Name","value":"environmentId"}},{"kind":"Field","name":{"kind":"Name","value":"region"}},{"kind":"Field","name":{"kind":"Name","value":"sleeping"}},{"kind":"Field","name":{"kind":"Name","value":"sleepAfterIdleMinutes"}},{"kind":"Field","name":{"kind":"Name","value":"destroyAfterIdleMinutes"}},{"kind":"Field","name":{"kind":"Name","value":"createdAt"}},{"kind":"Field","name":{"kind":"Name","value":"image"}},{"kind":"Field","name":{"kind":"Name","value":"failureReason"}}]}}]} as unknown as DocumentNode<RailwaySandboxQuery, RailwaySandboxQueryVariables>;
+export const RailwaySandboxesDocument = {"kind":"Document","definitions":[{"kind":"OperationDefinition","operation":"query","name":{"kind":"Name","value":"RailwaySandboxes"},"variableDefinitions":[{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"environmentId"}},"type":{"kind":"NonNullType","type":{"kind":"NamedType","name":{"kind":"Name","value":"String"}}}},{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"first"}},"type":{"kind":"NamedType","name":{"kind":"Name","value":"Int"}}},{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"after"}},"type":{"kind":"NamedType","name":{"kind":"Name","value":"String"}}},{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"before"}},"type":{"kind":"NamedType","name":{"kind":"Name","value":"String"}}},{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"last"}},"type":{"kind":"NamedType","name":{"kind":"Name","value":"Int"}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"sandboxes"},"arguments":[{"kind":"Argument","name":{"kind":"Name","value":"environmentId"},"value":{"kind":"Variable","name":{"kind":"Name","value":"environmentId"}}},{"kind":"Argument","name":{"kind":"Name","value":"first"},"value":{"kind":"Variable","name":{"kind":"Name","value":"first"}}},{"kind":"Argument","name":{"kind":"Name","value":"after"},"value":{"kind":"Variable","name":{"kind":"Name","value":"after"}}},{"kind":"Argument","name":{"kind":"Name","value":"before"},"value":{"kind":"Variable","name":{"kind":"Name","value":"before"}}},{"kind":"Argument","name":{"kind":"Name","value":"last"},"value":{"kind":"Variable","name":{"kind":"Name","value":"last"}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"edges"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"node"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"FragmentSpread","name":{"kind":"Name","value":"RailwaySandboxFields"}}]}}]}},{"kind":"Field","name":{"kind":"Name","value":"pageInfo"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"hasNextPage"}},{"kind":"Field","name":{"kind":"Name","value":"endCursor"}}]}}]}}]}},{"kind":"FragmentDefinition","name":{"kind":"Name","value":"RailwaySandboxFields"},"typeCondition":{"kind":"NamedType","name":{"kind":"Name","value":"Sandbox"}},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"status"}},{"kind":"Field","name":{"kind":"Name","value":"networkIsolation"}},{"kind":"Field","name":{"kind":"Name","value":"domains"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"prefix"}},{"kind":"Field","name":{"kind":"Name","value":"port"}},{"kind":"Field","name":{"kind":"Name","value":"domain"}}]}},{"kind":"Field","name":{"kind":"Name","value":"environmentId"}},{"kind":"Field","name":{"kind":"Name","value":"region"}},{"kind":"Field","name":{"kind":"Name","value":"sleeping"}},{"kind":"Field","name":{"kind":"Name","value":"sleepAfterIdleMinutes"}},{"kind":"Field","name":{"kind":"Name","value":"destroyAfterIdleMinutes"}},{"kind":"Field","name":{"kind":"Name","value":"createdAt"}},{"kind":"Field","name":{"kind":"Name","value":"image"}},{"kind":"Field","name":{"kind":"Name","value":"failureReason"}}]}}]} as unknown as DocumentNode<RailwaySandboxesQuery, RailwaySandboxesQueryVariables>;
+export const RailwaySandboxCreateDocument = {"kind":"Document","definitions":[{"kind":"OperationDefinition","operation":"mutation","name":{"kind":"Name","value":"RailwaySandboxCreate"},"variableDefinitions":[{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"input"}},"type":{"kind":"NonNullType","type":{"kind":"NamedType","name":{"kind":"Name","value":"SandboxCreateInput"}}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"sandboxCreate"},"arguments":[{"kind":"Argument","name":{"kind":"Name","value":"input"},"value":{"kind":"Variable","name":{"kind":"Name","value":"input"}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"FragmentSpread","name":{"kind":"Name","value":"RailwaySandboxFields"}}]}}]}},{"kind":"FragmentDefinition","name":{"kind":"Name","value":"RailwaySandboxFields"},"typeCondition":{"kind":"NamedType","name":{"kind":"Name","value":"Sandbox"}},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"status"}},{"kind":"Field","name":{"kind":"Name","value":"networkIsolation"}},{"kind":"Field","name":{"kind":"Name","value":"domains"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"prefix"}},{"kind":"Field","name":{"kind":"Name","value":"port"}},{"kind":"Field","name":{"kind":"Name","value":"domain"}}]}},{"kind":"Field","name":{"kind":"Name","value":"environmentId"}},{"kind":"Field","name":{"kind":"Name","value":"region"}},{"kind":"Field","name":{"kind":"Name","value":"sleeping"}},{"kind":"Field","name":{"kind":"Name","value":"sleepAfterIdleMinutes"}},{"kind":"Field","name":{"kind":"Name","value":"destroyAfterIdleMinutes"}},{"kind":"Field","name":{"kind":"Name","value":"createdAt"}},{"kind":"Field","name":{"kind":"Name","value":"image"}},{"kind":"Field","name":{"kind":"Name","value":"failureReason"}}]}}]} as unknown as DocumentNode<RailwaySandboxCreateMutation, RailwaySandboxCreateMutationVariables>;
+export const RailwaySandboxDestroyDocument = {"kind":"Document","definitions":[{"kind":"OperationDefinition","operation":"mutation","name":{"kind":"Name","value":"RailwaySandboxDestroy"},"variableDefinitions":[{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"id"}},"type":{"kind":"NonNullType","type":{"kind":"NamedType","name":{"kind":"Name","value":"String"}}}},{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"environmentId"}},"type":{"kind":"NonNullType","type":{"kind":"NamedType","name":{"kind":"Name","value":"String"}}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"sandboxDestroy"},"arguments":[{"kind":"Argument","name":{"kind":"Name","value":"id"},"value":{"kind":"Variable","name":{"kind":"Name","value":"id"}}},{"kind":"Argument","name":{"kind":"Name","value":"environmentId"},"value":{"kind":"Variable","name":{"kind":"Name","value":"environmentId"}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"FragmentSpread","name":{"kind":"Name","value":"RailwaySandboxFields"}}]}}]}},{"kind":"FragmentDefinition","name":{"kind":"Name","value":"RailwaySandboxFields"},"typeCondition":{"kind":"NamedType","name":{"kind":"Name","value":"Sandbox"}},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"status"}},{"kind":"Field","name":{"kind":"Name","value":"networkIsolation"}},{"kind":"Field","name":{"kind":"Name","value":"domains"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"prefix"}},{"kind":"Field","name":{"kind":"Name","value":"port"}},{"kind":"Field","name":{"kind":"Name","value":"domain"}}]}},{"kind":"Field","name":{"kind":"Name","value":"environmentId"}},{"kind":"Field","name":{"kind":"Name","value":"region"}},{"kind":"Field","name":{"kind":"Name","value":"sleeping"}},{"kind":"Field","name":{"kind":"Name","value":"sleepAfterIdleMinutes"}},{"kind":"Field","name":{"kind":"Name","value":"destroyAfterIdleMinutes"}},{"kind":"Field","name":{"kind":"Name","value":"createdAt"}},{"kind":"Field","name":{"kind":"Name","value":"image"}},{"kind":"Field","name":{"kind":"Name","value":"failureReason"}}]}}]} as unknown as DocumentNode<RailwaySandboxDestroyMutation, RailwaySandboxDestroyMutationVariables>;
+export const RailwaySandboxHeartbeatDocument = {"kind":"Document","definitions":[{"kind":"OperationDefinition","operation":"mutation","name":{"kind":"Name","value":"RailwaySandboxHeartbeat"},"variableDefinitions":[{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"id"}},"type":{"kind":"NonNullType","type":{"kind":"NamedType","name":{"kind":"Name","value":"String"}}}},{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"environmentId"}},"type":{"kind":"NonNullType","type":{"kind":"NamedType","name":{"kind":"Name","value":"String"}}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"sandboxHeartbeat"},"arguments":[{"kind":"Argument","name":{"kind":"Name","value":"id"},"value":{"kind":"Variable","name":{"kind":"Name","value":"id"}}},{"kind":"Argument","name":{"kind":"Name","value":"environmentId"},"value":{"kind":"Variable","name":{"kind":"Name","value":"environmentId"}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"FragmentSpread","name":{"kind":"Name","value":"RailwaySandboxFields"}}]}}]}},{"kind":"FragmentDefinition","name":{"kind":"Name","value":"RailwaySandboxFields"},"typeCondition":{"kind":"NamedType","name":{"kind":"Name","value":"Sandbox"}},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"status"}},{"kind":"Field","name":{"kind":"Name","value":"networkIsolation"}},{"kind":"Field","name":{"kind":"Name","value":"domains"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"prefix"}},{"kind":"Field","name":{"kind":"Name","value":"port"}},{"kind":"Field","name":{"kind":"Name","value":"domain"}}]}},{"kind":"Field","name":{"kind":"Name","value":"environmentId"}},{"kind":"Field","name":{"kind":"Name","value":"region"}},{"kind":"Field","name":{"kind":"Name","value":"sleeping"}},{"kind":"Field","name":{"kind":"Name","value":"sleepAfterIdleMinutes"}},{"kind":"Field","name":{"kind":"Name","value":"destroyAfterIdleMinutes"}},{"kind":"Field","name":{"kind":"Name","value":"createdAt"}},{"kind":"Field","name":{"kind":"Name","value":"image"}},{"kind":"Field","name":{"kind":"Name","value":"failureReason"}}]}}]} as unknown as DocumentNode<RailwaySandboxHeartbeatMutation, RailwaySandboxHeartbeatMutationVariables>;
 export const RailwaySandboxTemplateBuildDocument = {"kind":"Document","definitions":[{"kind":"OperationDefinition","operation":"mutation","name":{"kind":"Name","value":"RailwaySandboxTemplateBuild"},"variableDefinitions":[{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"environmentId"}},"type":{"kind":"NonNullType","type":{"kind":"NamedType","name":{"kind":"Name","value":"String"}}}},{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"input"}},"type":{"kind":"NonNullType","type":{"kind":"NamedType","name":{"kind":"Name","value":"SandboxTemplateInput"}}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"sandboxTemplateBuild"},"arguments":[{"kind":"Argument","name":{"kind":"Name","value":"environmentId"},"value":{"kind":"Variable","name":{"kind":"Name","value":"environmentId"}}},{"kind":"Argument","name":{"kind":"Name","value":"input"},"value":{"kind":"Variable","name":{"kind":"Name","value":"input"}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"FragmentSpread","name":{"kind":"Name","value":"RailwaySandboxTemplateBuildFields"}}]}}]}},{"kind":"FragmentDefinition","name":{"kind":"Name","value":"RailwaySandboxTemplateBuildFields"},"typeCondition":{"kind":"NamedType","name":{"kind":"Name","value":"SandboxTemplateBuild"}},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"status"}},{"kind":"Field","name":{"kind":"Name","value":"environmentId"}}]}}]} as unknown as DocumentNode<RailwaySandboxTemplateBuildMutation, RailwaySandboxTemplateBuildMutationVariables>;
 export const RailwaySandboxTemplateBuildStatusDocument = {"kind":"Document","definitions":[{"kind":"OperationDefinition","operation":"query","name":{"kind":"Name","value":"RailwaySandboxTemplateBuildStatus"},"variableDefinitions":[{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"environmentId"}},"type":{"kind":"NonNullType","type":{"kind":"NamedType","name":{"kind":"Name","value":"String"}}}},{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"id"}},"type":{"kind":"NonNullType","type":{"kind":"NamedType","name":{"kind":"Name","value":"ID"}}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"sandboxTemplateBuild"},"arguments":[{"kind":"Argument","name":{"kind":"Name","value":"environmentId"},"value":{"kind":"Variable","name":{"kind":"Name","value":"environmentId"}}},{"kind":"Argument","name":{"kind":"Name","value":"id"},"value":{"kind":"Variable","name":{"kind":"Name","value":"id"}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"FragmentSpread","name":{"kind":"Name","value":"RailwaySandboxTemplateBuildFields"}}]}}]}},{"kind":"FragmentDefinition","name":{"kind":"Name","value":"RailwaySandboxTemplateBuildFields"},"typeCondition":{"kind":"NamedType","name":{"kind":"Name","value":"SandboxTemplateBuild"}},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"status"}},{"kind":"Field","name":{"kind":"Name","value":"environmentId"}}]}}]} as unknown as DocumentNode<RailwaySandboxTemplateBuildStatusQuery, RailwaySandboxTemplateBuildStatusQueryVariables>;
 export const RailwaySandboxCheckpointsDocument = {"kind":"Document","definitions":[{"kind":"OperationDefinition","operation":"query","name":{"kind":"Name","value":"RailwaySandboxCheckpoints"},"variableDefinitions":[{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"environmentId"}},"type":{"kind":"NonNullType","type":{"kind":"NamedType","name":{"kind":"Name","value":"String"}}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"sandboxCheckpoints"},"arguments":[{"kind":"Argument","name":{"kind":"Name","value":"environmentId"},"value":{"kind":"Variable","name":{"kind":"Name","value":"environmentId"}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"FragmentSpread","name":{"kind":"Name","value":"RailwaySandboxCheckpointFields"}}]}}]}},{"kind":"FragmentDefinition","name":{"kind":"Name","value":"RailwaySandboxCheckpointFields"},"typeCondition":{"kind":"NamedType","name":{"kind":"Name","value":"SandboxCheckpoint"}},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"key"}},{"kind":"Field","name":{"kind":"Name","value":"environmentId"}},{"kind":"Field","name":{"kind":"Name","value":"createdAt"}}]}}]} as unknown as DocumentNode<RailwaySandboxCheckpointsQuery, RailwaySandboxCheckpointsQueryVariables>;

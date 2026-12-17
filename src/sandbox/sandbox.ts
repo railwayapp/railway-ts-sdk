@@ -76,8 +76,27 @@ export class Sandbox implements AsyncDisposable {
     return this.#info.region;
   }
 
+  /** Minutes without activity before the sandbox is destroyed. `0` never idles out; null when unknown. */
+  get destroyAfterIdleMinutes(): number | null {
+    return this.#info.destroyAfterIdleMinutes ?? null;
+  }
+
+  /** @deprecated Use `destroyAfterIdleMinutes`. */
   get idleTimeoutMinutes(): number | null {
-    return this.#info.idleTimeoutMinutes ?? null;
+    return this.destroyAfterIdleMinutes;
+  }
+
+  /** Minutes without activity before the sandbox sleeps; null when it never sleeps. */
+  get sleepAfterIdleMinutes(): number | null {
+    return this.#info.sleepAfterIdleMinutes ?? null;
+  }
+
+  /**
+   * Whether the sandbox is asleep. A sleeping sandbox keeps status `RUNNING` and wakes
+   * on its next exec, SSH session, or HTTP request. As of the last `refresh`/`heartbeat`.
+   */
+  get sleeping(): boolean {
+    return this.#info.sleeping;
   }
 
   get createdAt(): string {

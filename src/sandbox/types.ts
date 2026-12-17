@@ -99,7 +99,16 @@ export interface SandboxCreationOptions {
    * plan's default. `0` (or any value <= 0) means never idle out; only some plans
    * allow it, and create fails with the allowed range otherwise.
    */
+  destroyAfterIdleMinutes?: number;
+  /** @deprecated Use `destroyAfterIdleMinutes`. Passing both is rejected. */
   idleTimeoutMinutes?: number;
+  /**
+   * Minutes without activity before the sandbox sleeps. Omit to never sleep. Must be
+   * less than a finite `destroyAfterIdleMinutes`. A sleeping sandbox keeps status
+   * `RUNNING` and wakes on its next exec, SSH session, or HTTP request; its disk
+   * survives, running processes and memory do not.
+   */
+  sleepAfterIdleMinutes?: number;
   /** vCPU and memory. Forks and checkpoint restores take their own value, not the source's. */
   resources?: SandboxResources;
   networkIsolation?: SandboxNetworkIsolation;
