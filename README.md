@@ -297,9 +297,9 @@ const fork = await base.fork();
 await fork.exec("npm test"); // sees the installed deps, isolated from base
 ```
 
-`Sandbox.create(source)` is the same operation in static form. Pass `destroyAfterIdleMinutes` or
-`resources` to override the fork's own settings; neither is copied from the source. The
-source must be `RUNNING`.
+`Sandbox.create(source)` is the same operation in static form. Pass `destroyAfterIdleMinutes`,
+`sleepAfterIdleMinutes` or `resources` to set the fork's own; none is copied from the source.
+The source must be `RUNNING`.
 
 ## CPU and memory
 
@@ -428,8 +428,8 @@ Schedule heartbeats at an interval shorter than `destroyAfterIdleMinutes` while 
 application needs the sandbox. This does not change its configured timeout or
 revive a sandbox that has already been destroyed.
 
-To keep a sandbox until you destroy it, create it with `destroyAfterIdleMinutes: 0`. Only some
-plans allow this; on others, `create` fails with the allowed range.
+To keep a sandbox until you destroy it, create it with `destroyAfterIdleMinutes: 0`. Only
+some plans allow this; on others, `create` fails with the allowed range.
 
 ```ts
 const sandbox = await Sandbox.create({ destroyAfterIdleMinutes: 0 });
@@ -440,9 +440,10 @@ const sandbox = await Sandbox.create({ destroyAfterIdleMinutes: 0 });
 ## Sleeping when idle
 
 Pass `sleepAfterIdleMinutes` to power an idle sandbox off. It must be less than a finite
-`destroyAfterIdleMinutes`; omit it to never sleep. A sleeping sandbox keeps status `RUNNING` with `sleeping: true` and wakes on its
-next exec, SSH session, or HTTP request. Its disk survives; running processes and memory
-do not.
+`destroyAfterIdleMinutes`; omit it to never sleep. A sleeping sandbox keeps status
+`RUNNING` with `sleeping: true` and wakes on its next exec, SSH session, or HTTP request.
+Its disk survives; running processes and memory do not. `heartbeat()` postpones only the
+destroy; it neither wakes a sleeping sandbox nor keeps one awake.
 
 ```ts
 const sandbox = await Sandbox.create({ sleepAfterIdleMinutes: 5, destroyAfterIdleMinutes: 60 });

@@ -92,8 +92,8 @@ export class Sandbox implements AsyncDisposable {
   }
 
   /**
-   * Whether the sandbox is asleep. A sleeping sandbox keeps status `RUNNING` and wakes
-   * on its next exec, SSH session, or HTTP request. As of the last `refresh`/`heartbeat`.
+   * Whether the sandbox was asleep when last read (`refresh`, `heartbeat`). A sleeping
+   * sandbox keeps status `RUNNING` and wakes on its next exec, SSH session, or HTTP request.
    */
   get sleeping(): boolean {
     return this.#info.sleeping;
