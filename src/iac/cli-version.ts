@@ -5,18 +5,32 @@ import { MINIMUM_IAC_CLI_MESSAGE } from "./compatibility.js";
 export function assertMinimumIacCliVersion(): void {
   if (!isNativeCliEvaluation()) return;
 
-  const executable = process.env._ || "railway";
-  let output = "";
-  try {
-    output = readCliVersionOutput(executable);
-  } catch {
-    throw new Error(MINIMUM_IAC_CLI_MESSAGE);
+  let output: string | undefined;
+  for (const executable of cliExecutableCandidates()) {
+    try {
+      output = readCliVersionOutput(executable);
+      break;
+    } catch {
+      // Try the next candidate; only a version read from the CLI can pass.
+    }
   }
+  if (output === undefined) throw new Error(MINIMUM_IAC_CLI_MESSAGE);
 
   const version = output.match(/\b(\d+)\.(\d+)\.(\d+)\b/);
   if (!version || compareVersions(version.slice(1).map(Number), [5, 42, 1]) < 0) {
     throw new Error(MINIMUM_IAC_CLI_MESSAGE);
   }
+}
+
+// `_` is a shell convenience variable: often the path of the CLI that launched us, but it can
+// hold any word (`plan`) or another program, so trust it only when it names the Railway CLI,
+// and fall back to `railway` on PATH when it does not run.
+function cliExecutableCandidates(): string[] {
+  const fromShell = process.env._;
+  if (fromShell && fromShell !== "railway" && /(?:^|[\\/])railway(?:\.exe|\.cmd)?$/i.test(fromShell)) {
+    return [fromShell, "railway"];
+  }
+  return ["railway"];
 }
 
 function readCliVersionOutput(executable: string): string {
