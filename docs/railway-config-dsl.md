@@ -630,6 +630,19 @@ const media = bucket("media", {
 });
 ```
 
+Reference a bucket's Railway-provided variables through `env`:
+
+```ts
+const files = bucket("Files", { region: "ams" });
+const web = service("web", {
+  env: {
+    AWS_ACCESS_KEY_ID: files.env.ACCESS_KEY_ID,
+    AWS_SECRET_ACCESS_KEY: files.env.SECRET_ACCESS_KEY,
+    BUCKET: files.env.BUCKET,
+  },
+});
+```
+
 Bucket regions are immutable after creation. Changing region for an existing bucket is rejected with a diagnostic.
 
 A bucket's CORS rules and expiry rules are whole lists:

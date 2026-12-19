@@ -305,6 +305,68 @@ describe("Railway IaC authoring", () => {
     });
   });
 
+  it("references bucket credentials and metadata from service variables", () => {
+    const files = bucket("Files", { region: "ams" });
+    const outputs = [
+      "BUCKET", "SECRET_ACCESS_KEY", "ACCESS_KEY_ID", "REGION", "ENDPOINT",
+      "READ_ONLY_ACCESS_KEY_ID", "READ_ONLY_SECRET_ACCESS_KEY",
+      "RAILWAY_PROJECT_NAME", "RAILWAY_PROJECT_ID", "RAILWAY_ENVIRONMENT_NAME",
+      "RAILWAY_ENVIRONMENT_ID", "RAILWAY_BUCKET_NAME", "RAILWAY_BUCKET_ID",
+    ] as const;
+    const node = service("web", {
+      env: Object.fromEntries(outputs.map(output => [output, files.env[output]])),
+    });
+
+    expect(node.variables).toEqual(Object.fromEntries(outputs.map(output => [
+      output, { type: "reference", resource: "bucket.Files", output },
+    ])));
+    expect(files.env.ACCESS_KEY_ID).toEqual({
+      type: "reference", resource: "bucket.Files", output: "ACCESS_KEY_ID",
+    });
+    expect(ref(files, "BUCKET")).toEqual(files.env.BUCKET);
+  });
+
+  it("renders bucket references inside strings as Railway variable syntax", () => {
+    const files = bucket("Files", { region: "ams" });
+    const node = service("web", {
+      env: { KEY: `Bearer ${files.env.ACCESS_KEY_ID}` },
+    });
+
+    expect(node.variables).toEqual({
+      KEY: { type: "literal", value: "Bearer ${{Files.ACCESS_KEY_ID}}" },
+    });
+  });
+
+  it("keeps bucket variable accessors out of the serialized node", () => {
+    const files = bucket("Files", { region: "ams" });
+    const expected = {
+      address: "bucket.Files", type: "bucket", name: "Files", config: { region: "ams" },
+    };
+
+    expect(Object.getOwnPropertyDescriptor(files, "env")?.enumerable).toBe(false);
+    expect(Object.keys(files)).toEqual(Object.keys(expected));
+    expect(files).toEqual(expected);
+    expect({ ...files }).toEqual(expected);
+    expect(JSON.stringify(files)).toBe(JSON.stringify(expected));
+  });
+
+  it("groups buckets while preserving references to their variables", () => {
+    const files = bucket("Files", { region: "ams" });
+    const resources = group("storage", [
+      files,
+      service("web", { env: { BUCKET: files.env.BUCKET } }),
+    ]);
+
+    expect(resources).toEqual([
+      { address: "group.storage", type: "group", name: "storage" },
+      { address: "bucket.Files", type: "bucket", name: "Files", config: { region: "ams" }, groupId: "storage" },
+      expect.objectContaining({
+        groupId: "storage",
+        variables: { BUCKET: { type: "reference", resource: "bucket.Files", output: "BUCKET" } },
+      }),
+    ]);
+  });
+
   it("carries a bucket's CORS and expiry rules through to its config", () => {
     const config: BucketConfig = {
       region: "iad",
