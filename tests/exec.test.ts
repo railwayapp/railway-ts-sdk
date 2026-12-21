@@ -1,5 +1,6 @@
 import diagnosticsChannel from "node:diagnostics_channel";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { sandboxShellCommand } from "../src/sandbox/shell.js";
 
 import { deriveTcpProxyWsEndpoint } from "../src/core/config.js";
 import {
@@ -362,7 +363,7 @@ describe("exec", () => {
     expect(socket.protocols).toEqual(["railway-shell", expect.stringMatching(/^railway-conn\./), "jwt_abc"]);
     expect(socket.sentText.find(f => f.type === "init_exec")).toEqual({
       type: "init_exec",
-      data: { command: "bash -lc 'echo hi'" },
+      data: { command: sandboxShellCommand("echo hi") },
     });
     // No stdin provided, so stdin is EOF'd up front.
     expect(socket.sentText.some(f => f.type === "stdin_close")).toBe(true);
@@ -844,7 +845,7 @@ describe("exec", () => {
     expect(socket.sentText.find(f => f.type === "init_exec")).toEqual({
       type: "init_exec",
       data: {
-        command: "bash -lc 'npm test'",
+        command: sandboxShellCommand("npm test"),
         cwd: "/app",
         env: { NODE_ENV: "test" },
       },

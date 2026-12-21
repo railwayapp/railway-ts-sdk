@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { sandboxShellCommand } from "../src/sandbox/shell.js";
 
 import {
   RailwayRateLimitError,
@@ -71,25 +72,29 @@ function silenceExpectedRejection<T>(promise: Promise<T>): Promise<T> {
 
 describe("Sandbox.create", () => {
   it("creates sandboxes in the configured environment", async () => {
-    const mock = createFetchMock([{ data: { sandboxCreate: sandboxInfo() } }]);
+    const created = sandboxInfo({ sleepAfterIdleMinutes: 5, destroyAfterIdleMinutes: 10, idleTimeoutMinutes: 10 });
+    const mock = createFetchMock([{ data: { sandboxCreate: created } }]);
 
     const sandbox = await Sandbox.create({
       ...auth,
-      idleTimeoutMinutes: 10,
+      sleepAfterIdleMinutes: 5,
+      destroyAfterIdleMinutes: 10,
       fetch: mock.fetch,
     });
 
     expect(sandbox.id).toBe("sandbox_123");
     expect(sandbox.status).toBe("RUNNING");
     expect(sandbox.region).toBe("us-west2");
-    expect(sandbox.idleTimeoutMinutes).toBe(5);
+    expect(sandbox.sleepAfterIdleMinutes).toBe(5);
+    expect(sandbox.destroyAfterIdleMinutes).toBe(10);
+    expect(sandbox.idleTimeoutMinutes).toBe(10);
     expect(sandbox.networkIsolation).toBe("ISOLATED");
     expect(sandbox.domains).toEqual([]);
     expect(sandbox.createdAt).toBe("2026-05-13T00:00:00.000Z");
-    expect(sandbox.toJSON()).toEqual(sandboxInfo());
+    expect(sandbox.toJSON()).toEqual(created);
     expect(mock.calls[0]?.body.query).toContain("mutation RailwaySandboxCreate");
     expect(mock.calls[0]?.body.variables).toEqual({
-      input: { environmentId: "environment_123", idleTimeoutMinutes: 10 },
+      input: { environmentId: "environment_123", sleepAfterIdleMinutes: 5, destroyAfterIdleMinutes: 10 },
     });
   });
 
@@ -185,6 +190,137 @@ describe("Sandbox.create", () => {
   });
 });
 
+describe("Sandbox.create from an image", () => {
+  it("passes a trimmed image and its registry credentials into the create input", async () => {
+    const mock = createFetchMock([{ data: { sandboxCreate: sandboxInfo() } }]);
+
+    await Sandbox.create({
+      ...auth,
+      image: "  ghcr.io/acme/tools:1.4 ",
+      registryCredentials: { username: "bot", password: "s3cret" },
+      fetch: mock.fetch,
+    });
+
+    expectSingleCreate(mock.calls, {
+      environmentId: "environment_123",
+      image: "ghcr.io/acme/tools:1.4",
+      registryCredentials: { username: "bot", password: "s3cret" },
+    });
+  });
+
+  it("logs the image but never the registry credentials", async () => {
+    const mock = createFetchMock([{ data: { sandboxCreate: sandboxInfo() } }]);
+    const lines: string[] = [];
+    const spy = vi.spyOn(console, "error").mockImplementation((...args) => {
+      lines.push(args.join(" "));
+    });
+    const log = vi.spyOn(console, "log").mockImplementation((...args) => {
+      lines.push(args.join(" "));
+    });
+
+    await Sandbox.create({
+      ...auth,
+      image: "python:3.12-slim",
+      registryCredentials: { username: "bot", password: "s3cret" },
+      verbose: true,
+      fetch: mock.fetch,
+    });
+    spy.mockRestore();
+    log.mockRestore();
+
+    const out = lines.join("\n");
+    expect(out).toContain("create-from-image");
+    expect(out).toContain("image=python:3.12-slim");
+    expect(out).not.toContain("s3cret");
+    expect(out).not.toContain("bot");
+  });
+
+  it.each([
+    ["an empty image", { image: "  " }],
+    ["credentials without an image", { registryCredentials: { username: "u", password: "p" } }],
+  ])("rejects %s before any request", async (_name, extra) => {
+    const mock = createFetchMock([]);
+    await expect(Sandbox.create({ ...auth, ...extra, fetch: mock.fetch })).rejects.toBeInstanceOf(TypeError);
+    expect(mock.calls).toHaveLength(0);
+  });
+
+  it("rejects an image combined with a checkpoint or template source", async () => {
+    const mock = createFetchMock([]);
+    await expect(
+      // @ts-expect-error image is not an option when a checkpoint is the source
+      Sandbox.create("my-checkpoint", { ...auth, image: "alpine:3.21", fetch: mock.fetch }),
+    ).rejects.toBeInstanceOf(TypeError);
+    await expect(
+      // @ts-expect-error image is not an option when a template is the source
+      Sandbox.create(Sandbox.template().run("echo hi"), {
+        ...auth,
+        image: "alpine:3.21",
+        fetch: mock.fetch,
+      }),
+    ).rejects.toBeInstanceOf(TypeError);
+    expect(mock.calls).toHaveLength(0);
+  });
+
+  it("refuses a Railway registry image before any request", async () => {
+    const mock = createFetchMock([]);
+    for (const image of [
+      "production-dpsjc.railway-registry.com/x:y",
+      "abc.railway-registry.com:443/x",
+      "foo.rlwy.net/a/b:1",
+    ]) {
+      await expect(Sandbox.create({ ...auth, image, fetch: mock.fetch })).rejects.toThrow(
+        "Railway's registry",
+      );
+    }
+    expect(mock.calls).toHaveLength(0);
+  });
+
+  it("reports the platform's failure reason and image", async () => {
+    const mock = createFetchMock([
+      {
+        data: {
+          sandboxCreate: sandboxInfo({ status: "FAILED", image: "ghcr.io/acme/private:1", failureReason: "IMAGE_UNAUTHORIZED" }),
+        },
+      },
+    ]);
+    const error = await Sandbox.create({ ...auth, image: "ghcr.io/acme/private:1", fetch: mock.fetch }).catch(e => e);
+    expect(error).toBeInstanceOf(SandboxFailedError);
+    expect(error.reason).toBe("IMAGE_UNAUTHORIZED");
+    expect(error.message).toContain("registryCredentials");
+  });
+
+  it("exposes image and failureReason on the sandbox", async () => {
+    const mock = createFetchMock([
+      { data: { sandboxCreate: sandboxInfo({ image: "python:3.12-slim" }) } },
+    ]);
+    const sandbox = await Sandbox.create({ ...auth, image: "python:3.12-slim", fetch: mock.fetch });
+    expect(sandbox.image).toBe("python:3.12-slim");
+    expect(sandbox.failureReason).toBeNull();
+  });
+
+  it("names the image when a sandbox booting from it fails", async () => {
+    const mock = createFetchMock([
+      { data: { sandboxCreate: sandboxInfo({ status: "FAILED" }) } },
+    ]);
+    const error = await Sandbox.create({ ...auth, image: "nope/missing:1", fetch: mock.fetch }).catch(e => e);
+    expect(error).toBeInstanceOf(SandboxFailedError);
+    expect(error.image).toBe("nope/missing:1");
+    expect(error.message).toContain('image "nope/missing:1"');
+  });
+});
+
+describe("exec shell", () => {
+  it("runs under bash when present, else sh, without a login shell", () => {
+    const line = sandboxShellCommand("echo $HOME");
+    expect(line).not.toContain("bash -lc");
+    expect(line).toMatch(/^if command -v bash >\/dev\/null 2>&1; then exec bash -c '.*'; else exec sh -c '.*'; fi$/);
+    expect(line).not.toContain("mise env");
+    expect(line).toContain('bash -n "$HOME/.profile" && . "$HOME/.profile"');
+    expect(line).toContain('sh -n "$HOME/.profile" && . "$HOME/.profile"');
+    expect(line).toContain("echo $HOME");
+  });
+});
+
 describe("rate limits", () => {
   it("maps an HTTP 429 to RailwayRateLimitError with Retry-After", async () => {
     const mock = createFetchMock([
@@ -224,7 +360,7 @@ describe("sandbox instance", () => {
     );
     expect(socket.sentText.find(f => f.type === "init_exec")).toEqual({
       type: "init_exec",
-      data: { command: "bash -lc 'pwd'" },
+      data: { command: sandboxShellCommand("pwd") },
     });
   });
 
@@ -271,11 +407,11 @@ describe("sandbox instance", () => {
   it("heartbeats the scoped sandbox and updates the handle", async () => {
     const mock = createFetchMock([
       { data: { sandboxCreate: sandboxInfo() } },
-      { data: { sandboxHeartbeat: sandboxInfo({ idleTimeoutMinutes: 30 }) } },
+      { data: { sandboxHeartbeat: sandboxInfo({ destroyAfterIdleMinutes: 30, idleTimeoutMinutes: 30 }) } },
     ]);
     const sandbox = await Sandbox.create({ ...auth, fetch: mock.fetch });
     await expect(sandbox.heartbeat()).resolves.toBe(sandbox);
-    expect(sandbox.idleTimeoutMinutes).toBe(30);
+    expect(sandbox.destroyAfterIdleMinutes).toBe(30);
     expect(mock.calls[1]?.body.query).toContain("mutation RailwaySandboxHeartbeat");
     expect(mock.calls[1]?.body.variables).toEqual({ id: sandbox.id, environmentId: "environment_123" });
   });
@@ -471,6 +607,21 @@ describe("Sandbox.create readiness", () => {
     expect(mock.calls[0]?.body.query).toContain("mutation RailwaySandboxCreate");
     expect(mock.calls[1]?.body.query).toContain("query RailwaySandbox");
     expect(mock.calls[2]?.body.query).toContain("query RailwaySandbox");
+  });
+
+  it("resolves at SLEEPING, which is as usable as RUNNING", async () => {
+    const mock = createFetchMock([
+      { data: { sandboxCreate: sandboxInfo({ status: "CREATING" }) } },
+      { data: { sandbox: sandboxInfo({ status: "SLEEPING" }) } },
+    ]);
+
+    const promise = Sandbox.create({ ...auth, fetch: mock.fetch });
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+    const sandbox = await promise;
+
+    expect(sandbox.status).toBe("SLEEPING");
+    expect(sandbox.sleeping).toBe(true);
+    expect(mock.calls).toHaveLength(2);
   });
 
   it("throws SandboxFailedError on a terminal state", async () => {
@@ -963,7 +1114,21 @@ describe("sandbox.fork", () => {
     expectForkMutation(calls[1]);
   });
 
-  it("passes idleTimeoutMinutes into the fork input", async () => {
+  it("passes idle sleep and destroy into the fork input", async () => {
+    const { sandbox, calls } = await createThenQueue(forkResponse);
+    await sandbox.fork({ sleepAfterIdleMinutes: 5, destroyAfterIdleMinutes: 15 });
+
+    expect(calls[1]?.body.variables).toEqual({
+      input: {
+        environmentId: "environment_123",
+        sourceSandboxId: "sandbox_123",
+        sleepAfterIdleMinutes: 5,
+        destroyAfterIdleMinutes: 15,
+      },
+    });
+  });
+
+  it("still sends the deprecated idleTimeoutMinutes as given", async () => {
     const { sandbox, calls } = await createThenQueue(forkResponse);
     await sandbox.fork({ idleTimeoutMinutes: 15 });
 

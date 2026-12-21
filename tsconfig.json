@@ -20,6 +20,7 @@
     "baseUrl": ".",
     "paths": {
       "railway/iac": ["src/iac/index.ts"],
+      "railway/otel": ["src/otel/index.ts"],
       "railway": ["src/index.ts"]
     }
   },

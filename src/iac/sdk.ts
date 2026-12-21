@@ -323,8 +323,19 @@ function functionStartCommand(code: string): string {
   return `${FUNCTION_START_COMMAND_PREFIX}${Buffer.from(code, "utf8").toString("base64")}`;
 }
 
+export interface DatabaseVolumeConfig {
+  sizeMB?: number;
+  region?: string;
+  alerts?: VolumeConfig["alerts"];
+  allowOnlineResize?: boolean;
+  /** Backup schedules of the data volume. */
+  backupSchedules?: NonNullable<VolumeMount["backupSchedules"]>;
+}
+
 export interface DatabaseConfig {
   region?: string;
+  /** Data volume owned by the database helper. Do not also declare volume() or volumeAttachments. */
+  volume?: DatabaseVolumeConfig;
 }
 
 export function postgres(name: string, config: DatabaseConfig = {}): ReferencableDatabaseNode<"postgres"> {
@@ -340,8 +351,10 @@ export function mysql(name: string, config: DatabaseConfig = {}): ReferencableDa
   return database(name, "mysql", { image: "mysql:9", output: "MYSQL_URL", defaultMountPath: "/var/lib/mysql", ...config });
 }
 
+// The stock image keeps its data where the Redis template mounts the volume.
+// "/bitnami" belongs to the Bitnami image this helper named before.
 export function redis(name: string, config: DatabaseConfig = {}): ReferencableDatabaseNode<"redis"> {
-  return database(name, "redis", { image: "railwayapp/redis:8.2", output: "REDIS_URL", defaultMountPath: "/bitnami", ...config });
+  return database(name, "redis", { image: "redis:8.2", output: "REDIS_URL", defaultMountPath: "/data", ...config });
 }
 
 export function mongo(name: string, config: DatabaseConfig = {}): ReferencableDatabaseNode<"mongo"> {
@@ -351,7 +364,7 @@ export function mongo(name: string, config: DatabaseConfig = {}): ReferencableDa
 export function database<E extends DatabaseNode["engine"]>(
   name: string,
   engine: E,
-  options: { image: string; output?: string; defaultMountPath?: string; region?: string },
+  options: { image: string; output?: string; defaultMountPath?: string; region?: string; volume?: DatabaseVolumeConfig },
 ): ReferencableDatabaseNode<E> {
   const output = options.output ?? "DATABASE_URL";
   const node = {
@@ -365,6 +378,7 @@ export function database<E extends DatabaseNode["engine"]>(
     defaultMountPath: options.defaultMountPath,
     source: image(options.image),
     ...(options.region ? { deploy: { multiRegionConfig: { [options.region]: { numReplicas: 1 } } } } : {}),
+    ...(options.volume ? { volume: options.volume } : {}),
   } as DatabaseNode;
   return withVariableRefs(node) as ReferencableDatabaseNode<E>;
 }
@@ -400,11 +414,19 @@ export function preserve(): VariableValue {
 }
 
 function variableReference(resource: ResourceNode, output: string): VariableValue {
-  return { type: "reference", resource: resource.address, output };
+  return interpolatable({ type: "reference", resource: resource.address, output }, `\${{${resource.name}.${output}}}`);
 }
 
 function sharedVariableReference(name: string): VariableValue {
-  return { type: "sharedReference", name };
+  return interpolatable({ type: "sharedReference", name }, `\${{shared.${name}}}`);
+}
+
+// Inside a template literal a reference becomes Railway's `${{service.VAR}}` syntax instead of "[object Object]".
+function interpolatable<T extends VariableValue>(value: T, railway: string): T {
+  const render = () => railway;
+  Object.defineProperty(value, "toString", { enumerable: false, value: render });
+  Object.defineProperty(value, Symbol.toPrimitive, { enumerable: false, value: render });
+  return value;
 }
 
 function createSharedVariableRefs(): SharedVariableRef {
@@ -490,7 +512,13 @@ function normalizeNetworking(config: ServiceConfigInput): ServiceNetworking | un
     : config.tcpProxies
       ? Object.fromEntries(config.tcpProxies.map(port => [port, {}]))
       : undefined;
-  return pruneEmpty({ ...config.networking, customDomains, tcpProxies }) as ServiceNetworking | undefined;
+  // Keep the entries declared under `networking`, null ones included; domains/tcp entries go on top.
+  const declared = config.networking;
+  return pruneEmpty({
+    ...declared,
+    customDomains: customDomains ? { ...declared?.customDomains, ...customDomains } : declared?.customDomains,
+    tcpProxies: tcpProxies ? { ...declared?.tcpProxies, ...tcpProxies } : declared?.tcpProxies,
+  }) as ServiceNetworking | undefined;
 }
 
 function normalizeVariables(variables: Record<string, string | VariableConfig | VariableValue>): Record<string, VariableValue> {
@@ -512,6 +540,7 @@ function normalizeVolumeMounts(volumeMounts: ServiceConfigInput["volumeMounts"])
       attachments[value.name] = {
         volume: value.address,
         mountPath: key,
+        ...(value.backupSchedules ? { backupSchedules: value.backupSchedules } : {}),
         ...(value.config ? { volumeConfig: value.config } : {}),
       };
       continue;

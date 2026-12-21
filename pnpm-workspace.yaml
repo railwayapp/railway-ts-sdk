@@ -7,3 +7,5 @@ minimumReleaseAgeStrict: true
 allowBuilds:
   esbuild: true
   fallow: true
+  # Only the OTLP exporter in examples pulls it; its install script is not needed.
+  protobufjs: false

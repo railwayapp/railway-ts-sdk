@@ -4,7 +4,10 @@ import {
   type NormalizedRailwayClientConfig,
   type RailwayClientConfig,
 } from "../core/config.js";
-import { requestGraphQL } from "../core/graphql-client.js";
+import type { TypedDocumentNode } from "@graphql-typed-document-node/core";
+import { Kind, parse, print, type SelectionSetNode } from "graphql";
+
+import { requestGraphQL, requestGraphQLFields } from "../core/graphql-client.js";
 import {
   RailwaySandboxCreateDocument,
   RailwaySandboxExecDocument,
@@ -56,7 +59,7 @@ import {
 } from "./errors.js";
 import { ExecSocketPool } from "../core/exec-socket-pool.js";
 import { startExec, type ExecContext, type ExecHandle } from "./exec.js";
-import { watchSandboxes } from "./sandbox-watch.js";
+import { waitForRunning } from "./sandbox-watch.js";
 import { ShellTokens } from "./shell-token.js";
 import { createSandboxFiles, type SandboxFiles } from "./files.js";
 import type {
@@ -119,6 +122,28 @@ export class SandboxEngine {
     const input: RailwaySandboxCreateMutationVariables["input"] = {
       environmentId: this.#config.environmentId,
     };
+    const image = options.image?.trim();
+    if (options.image !== undefined && !image) {
+      throw new TypeError("`image` must be a non-empty image reference.");
+    }
+    if (options.registryCredentials !== undefined && image === undefined) {
+      throw new TypeError("`registryCredentials` can only be used with `image`.");
+    }
+    if (image !== undefined && isRailwayRegistryImage(image)) {
+      throw new TypeError(
+        `Images from Railway's registry cannot boot a sandbox ("${image}"). Use an image from an external registry.`,
+      );
+    }
+    if (image !== undefined && template !== undefined) {
+      throw new TypeError("`image` cannot be combined with a template or checkpoint.");
+    }
+    if (image !== undefined) {
+      input.image = image;
+      if (options.registryCredentials !== undefined) {
+        const { username, password } = options.registryCredentials;
+        input.registryCredentials = { username, password };
+      }
+    }
     if (template !== undefined) {
       // For a compiled recipe, echo its build-time variables so the backend
       // hash matches the built snapshot and forks from it.
@@ -138,13 +163,19 @@ export class SandboxEngine {
     );
   }
 
-  /** Applies the shared creation knobs, runs the create mutation, and waits for RUNNING. */
+  /** Applies the shared creation knobs, runs the create mutation, and waits until the sandbox is ready. */
   async #createAndWait(
     input: RailwaySandboxCreateMutationVariables["input"],
     options: SandboxCreationOptions,
   ): Promise<SandboxInfo> {
+    if (options.destroyAfterIdleMinutes !== undefined) {
+      input.destroyAfterIdleMinutes = options.destroyAfterIdleMinutes;
+    }
     if (options.idleTimeoutMinutes !== undefined) {
       input.idleTimeoutMinutes = options.idleTimeoutMinutes;
+    }
+    if (options.sleepAfterIdleMinutes !== undefined) {
+      input.sleepAfterIdleMinutes = options.sleepAfterIdleMinutes;
     }
     if (options.networkIsolation !== undefined) {
       input.networkIsolation = options.networkIsolation;
@@ -173,7 +204,7 @@ export class SandboxEngine {
       `created sandbox ${data.sandboxCreate.id} status=${data.sandboxCreate.status}`,
     );
 
-    return this.#waitForRunning(data.sandboxCreate);
+    return this.#waitForRunning(data.sandboxCreate, input.image ?? undefined);
   }
 
   async buildTemplate(
@@ -374,49 +405,80 @@ export class SandboxEngine {
     });
   }
 
-  async #waitForRunning(created: SandboxInfo): Promise<SandboxInfo> {
-    if (created.status === "RUNNING") return created;
+  async #waitForRunning(created: SandboxInfo, image?: string): Promise<SandboxInfo> {
+    if (isSandboxReady(created.status)) return created;
     if (isSandboxTerminal(created.status)) {
-      throw new SandboxFailedError({ id: created.id, status: created.status });
+      throw new SandboxFailedError({
+        id: created.id,
+        status: created.status,
+        image,
+        reason: created.failureReason,
+      });
     }
 
-    const watch = watchSandboxes(this.#config, this.environmentId);
-    try {
-      return await this.#pollUntilReady({
+    return waitForRunning(
+      {
+        config: this.#config,
+        environmentId: this.environmentId,
         delays: RUNNING_POLL,
-        sleep: watch.sleep,
-        poll: () => this.#getOrThrow(created.id),
-        isReady: info => info.status === "RUNNING",
-        isTerminal: info => isSandboxTerminal(info.status),
-        describe: info => `sandbox ${info.id} status=${info.status}`,
-        onTerminal: info => {
-          throw new SandboxFailedError({ id: info.id, status: info.status });
+        refresh: ids => this.#refreshSandboxes(ids),
+        settle: (info, id, startedAt) => {
+          if (!info) {
+            throw new SandboxNotFoundError({ id, environmentId: this.environmentId });
+          }
+          const elapsedSec = ((Date.now() - startedAt) / 1000).toFixed(1);
+          if (isSandboxReady(info.status)) {
+            this.#config.log(`sandbox ${id} status=${info.status} ready after ${elapsedSec}s`);
+            return info;
+          }
+          if (isSandboxTerminal(info.status)) {
+            throw new SandboxFailedError({ id, status: info.status, image, reason: info.failureReason });
+          }
+          if (Date.now() - startedAt >= READINESS_TIMEOUT_MS) {
+            throw new SandboxTimeoutError({
+              resource: "sandbox",
+              id,
+              lastStatus: info.status,
+              timeoutMs: READINESS_TIMEOUT_MS,
+            });
+          }
+          return undefined;
         },
-        onTimeout: info => {
-          throw new SandboxTimeoutError({
-            resource: "sandbox",
-            id: info.id,
-            lastStatus: info.status,
-            timeoutMs: READINESS_TIMEOUT_MS,
-          });
-        },
-      });
-    } finally {
-      watch.close();
-    }
+      },
+      created.id,
+    );
   }
 
-  async #getOrThrow(id: string): Promise<SandboxInfo> {
-    const info = await this.get(id);
-    if (!info) {
-      throw new SandboxNotFoundError({ id, environmentId: this.environmentId });
+  /** One `get` for a lone waiter, else lookups by id, batched as many per request as backboard admits. */
+  async #refreshSandboxes(ids: string[]): Promise<Map<string, SandboxInfo | null | Error>> {
+    if (ids.length === 1) {
+      return new Map([[ids[0]!, await this.get(ids[0]!)]]);
     }
-    return info;
+    const chunks: string[][] = [];
+    for (let i = 0; i < ids.length; i += SANDBOXES_PER_REQUEST) {
+      chunks.push(ids.slice(i, i + SANDBOXES_PER_REQUEST));
+    }
+    const results = await Promise.all(chunks.map(chunk => this.#lookUp(chunk)));
+    return new Map(results.flatMap(result => [...result]));
+  }
+
+  async #lookUp(ids: string[]): Promise<Map<string, SandboxInfo | null | Error>> {
+    const variables: Record<string, string> = { environmentId: this.#config.environmentId };
+    ids.forEach((id, i) => (variables[`id${i}`] = id));
+    try {
+      const { data, fieldErrors } = await requestGraphQLFields(
+        this.#config,
+        sandboxesByIdDocument(ids.length),
+        variables,
+      );
+      return new Map(ids.map((id, i) => [id, fieldErrors.get(`s${i}`) ?? data[`s${i}`] ?? null]));
+    } catch (error) {
+      return new Map(ids.map(id => [id, error instanceof Error ? error : new Error(String(error))]));
+    }
   }
 
   async #pollUntilReady<T>(args: {
     delays: { initialMs: number; maxMs: number };
-    sleep?: (ms: number) => Promise<void>;
     poll: () => Promise<T>;
     isReady: (value: T) => boolean;
     isTerminal: (value: T) => boolean;
@@ -429,7 +491,7 @@ export class SandboxEngine {
     let delay = args.delays.initialMs;
     let last: T;
     do {
-      await (args.sleep ?? sleep)(delay);
+      await sleep(delay);
       last = await args.poll();
       const elapsedSec = ((Date.now() - start) / 1000).toFixed(1);
       if (args.isReady(last)) {
@@ -548,6 +610,43 @@ export class SandboxEngine {
   }
 }
 
+const SANDBOX_FIELDS = RailwaySandboxDocument.definitions.find(
+  d => d.kind === Kind.FRAGMENT_DEFINITION,
+);
+
+function breadth(selectionSet: SelectionSetNode | undefined): number {
+  return (selectionSet?.selections ?? []).reduce(
+    (n, selection) =>
+      n +
+      (selection.kind === Kind.FIELD ? 1 : 0) +
+      (selection.kind === Kind.FRAGMENT_SPREAD ? 0 : breadth(selection.selectionSet)),
+    0,
+  );
+}
+
+// Backboard refuses a query selecting over 500 fields (its complexity breadth limit).
+const MAX_QUERY_BREADTH = 500;
+const SANDBOXES_PER_REQUEST = Math.floor(
+  MAX_QUERY_BREADTH / (1 + breadth(SANDBOX_FIELDS?.selectionSet)),
+);
+
+function sandboxesByIdDocument(
+  count: number,
+): TypedDocumentNode<Record<string, SandboxInfo | null>, Record<string, string>> {
+  const ids = Array.from({ length: count }, (_, i) => i);
+  return parse(
+    `query RailwaySandboxesById($environmentId: String!, ${ids.map(i => `$id${i}: String!`).join(", ")}) {
+      ${ids.map(i => `s${i}: sandbox(environmentId: $environmentId, id: $id${i}) { ...RailwaySandboxFields }`).join("\n")}
+    }
+    ${SANDBOX_FIELDS ? print(SANDBOX_FIELDS) : ""}`,
+  );
+}
+
+// A sleeping sandbox is usable: its next exec, SSH session or HTTP request wakes it.
+function isSandboxReady(status: SandboxInfo["status"]): boolean {
+  return status === "RUNNING" || status === "SLEEPING";
+}
+
 function isSandboxTerminal(status: SandboxInfo["status"]): boolean {
   return status === "FAILED" || status === "DESTROYED" || status === "DESTROYING";
 }
@@ -566,6 +665,7 @@ function creationKind(
   input: RailwaySandboxCreateMutationVariables["input"],
 ): string {
   if (input.sourceSandboxId) return "fork";
+  if (input.image) return "create-from-image";
   if (input.template?.name) return "create-from-checkpoint";
   if (input.template) return "create-from-template";
   return "create";
@@ -583,7 +683,8 @@ function creationLine(
   const parts = [
     kind,
     `env=${input.environmentId}`,
-    `idleTimeout=${input.idleTimeoutMinutes ?? "none"}`,
+    `destroyAfterIdle=${input.destroyAfterIdleMinutes ?? input.idleTimeoutMinutes ?? "none"}`,
+    `sleepAfterIdle=${input.sleepAfterIdleMinutes ?? "none"}`,
     `network=${input.networkIsolation ?? "default"}`,
     `region=${input.region ?? "default"}`,
     `envKeys=[${envKeys.join(",")}]`,
@@ -594,6 +695,8 @@ function creationLine(
   }
   if (input.sourceSandboxId) parts.push(`source=${input.sourceSandboxId}`);
   if (input.template?.name) parts.push(`checkpoint="${input.template.name}"`);
+  if (input.image) parts.push(`image=${input.image}`);
+  if (input.registryCredentials) parts.push("registryCredentials=set");
   return parts.join(" ");
 }
 
@@ -638,4 +741,12 @@ function toSessionInfo(node: RailwaySandboxSessionFieldsFragment): SandboxSessio
     foregroundActive: node.foregroundActive ?? null,
     createdAt: node.createdAt ?? null,
   };
+}
+
+/** Railway's own registry hosts, which the platform refuses as a sandbox image. A port names the same host. */
+function isRailwayRegistryImage(image: string): boolean {
+  const first = image.split("/")[0] ?? "";
+  if (!image.includes("/") || !(first.includes(".") || first.includes(":"))) return false;
+  const host = first.toLowerCase().replace(/:\d+$/, "");
+  return host.endsWith(".railway-registry.com") || host.endsWith(".rlwy.net");
 }

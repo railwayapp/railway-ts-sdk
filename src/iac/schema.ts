@@ -180,8 +180,42 @@ export type VolumeConfig = {
 
 export type BucketRegion = "sjc" | "iad" | "ams" | "sin";
 
+export type BucketCorsMethod = "GET" | "HEAD" | "PUT" | "POST" | "DELETE";
+
+/** Lets pages on other websites call the bucket from a browser. */
+export type BucketCorsRule = {
+  id?: string | null;
+  /** The address of each website whose pages may call the bucket, or "*" for any. */
+  origins: string[];
+  methods: BucketCorsMethod[];
+  /** Request headers a page may send; "*" for any. */
+  allowedHeaders?: string[] | null;
+  /** Response headers a page may read. */
+  exposedHeaders?: string[] | null;
+  /** How long a browser may cache the answer to a preflight. Bucket storage refuses a rule without it. */
+  maxAgeSeconds: number;
+};
+
+/** Deletes files a number of days after they were last changed. A deleted file cannot be recovered. */
+export type BucketExpiryRule = {
+  id?: string | null;
+  /** The start of the file paths to cover; "" covers every file in the bucket. */
+  prefix: string;
+  days: number;
+};
+
 export type BucketConfig = {
   region?: BucketRegion | null;
+  /**
+   * All of the bucket's CORS rules. An empty list removes them; leaving the
+   * field out leaves the bucket's rules as they are.
+   */
+  corsRules?: BucketCorsRule[] | null;
+  /**
+   * All of the bucket's expiry rules, at most 10. An empty list removes them;
+   * leaving the field out leaves the bucket's rules as they are.
+   */
+  expiryRules?: BucketExpiryRule[] | null;
   isDeleted?: boolean | null;
   isCreated?: boolean | null;
 };

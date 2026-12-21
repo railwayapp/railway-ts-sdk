@@ -59,8 +59,12 @@ export function sandboxInfo(overrides: Partial<SandboxInfo> = {}): SandboxInfo {
     domains: [],
     environmentId: "environment_123",
     region: "us-west2",
+    sleepAfterIdleMinutes: null,
+    destroyAfterIdleMinutes: 5,
     idleTimeoutMinutes: 5,
     createdAt: "2026-05-13T00:00:00.000Z",
+    image: null,
+    failureReason: null,
     ...overrides,
   };
 }

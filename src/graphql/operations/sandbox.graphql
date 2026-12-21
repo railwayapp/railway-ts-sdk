@@ -9,8 +9,13 @@ fragment RailwaySandboxFields on Sandbox {
   }
   environmentId
   region
-  idleTimeoutMinutes
+  sleepAfterIdleMinutes
+  destroyAfterIdleMinutes
+  # Keeps SandboxInfo.idleTimeoutMinutes for existing callers without selecting the deprecated field.
+  idleTimeoutMinutes: destroyAfterIdleMinutes
   createdAt
+  image
+  failureReason
 }
 
 query RailwaySandbox($environmentId: String!, $id: String!) {

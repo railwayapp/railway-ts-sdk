@@ -21,6 +21,7 @@ import {
   postgres,
   preserve,
   project,
+  redis,
   ref,
   resourceAddress,
   service,
@@ -30,6 +31,7 @@ import {
   type RailwayGraph,
   type ServiceNetworking,
 } from "../src/iac/index.js";
+import type { BucketConfig } from "../src/iac/schema.js";
 
 // The `railway/iac` module is a thin authoring layer: it builds the plain
 // ProjectDefinition object the CLI evaluates (`railway config plan/apply`
@@ -87,6 +89,16 @@ describe("Railway IaC authoring", () => {
     });
 
     expect((definition.resources ?? []).flat().map(resource => resource.name)).toEqual(["a", "b", "c"]);
+  });
+
+  it("carries the variables block through to the project definition", () => {
+    // The CLI reads `variables` as the project's variable policy and treats an
+    // omitted block as the default (managed, nothing ignored), so the SDK
+    // passes it through verbatim and leaves it out when unset.
+    const variables = { managed: true, ignore: ["RAILWAY_*", "web/SESSION_SECRET"] };
+    expect(project("app", { variables }).variables).toEqual(variables);
+    expect(project("app", { variables: { managed: false } }).variables).toEqual({ managed: false });
+    expect("variables" in project("app", {})).toBe(false);
   });
 
   it("normalizes sources", () => {
@@ -170,6 +182,25 @@ describe("Railway IaC authoring", () => {
     });
   });
 
+  it("renders references inside strings as Railway variable syntax", () => {
+    const api = service("api", {});
+    const db = postgres("Postgres");
+    const ctx = createRailwayContext({ environment: "production" });
+    const node = service("web", {
+      env: {
+        API_URL: `http://${api.env.RAILWAY_PRIVATE_DOMAIN}:8080`,
+        DSN: `${db.env.DATABASE_URL}?sslmode=require`,
+        KEY: `Bearer ${ctx.shared.API_KEY}`,
+      },
+    });
+
+    expect(node.variables).toEqual({
+      API_URL: { type: "literal", value: "http://${{api.RAILWAY_PRIVATE_DOMAIN}}:8080" },
+      DSN: { type: "literal", value: "${{Postgres.DATABASE_URL}}?sslmode=require" },
+      KEY: { type: "literal", value: "Bearer ${{shared.API_KEY}}" },
+    });
+  });
+
   it("resolves shared variables from the context", () => {
     const ctx = createRailwayContext({ environment: "production" });
 
@@ -203,6 +234,24 @@ describe("Railway IaC authoring", () => {
     });
   });
 
+  it("keeps null entries in networking.customDomains and tcpProxies through JSON output", () => {
+    expect(service("web", { networking: { customDomains: { "old.example.com": null }, tcpProxies: { "5432": null } } }).networking).toEqual({
+      customDomains: { "old.example.com": null },
+      tcpProxies: { "5432": null },
+    });
+    expect(service("web", { domains: ["a.example.com"], networking: { customDomains: { "old.example.com": null } } }).networking).toEqual({
+      customDomains: { "old.example.com": null, "a.example.com": { port: 8080 } },
+    });
+    expect(service("web", {}).networking).toBeUndefined();
+
+    const declaredNull = JSON.parse(JSON.stringify(service("web", { networking: { customDomains: { "old.example.com": null }, tcpProxies: { "5432": null } } })));
+    expect(declaredNull.networking).toEqual({
+      customDomains: { "old.example.com": null },
+      tcpProxies: { "5432": null },
+    });
+    expect("networking" in JSON.parse(JSON.stringify(service("web", {})))).toBe(false);
+  });
+
   it("keeps deploy.preDeployTimeoutSeconds next to the preDeploy shorthand", () => {
     const node = service("api", {
       preDeploy: "npx prisma migrate deploy",
@@ -230,6 +279,26 @@ describe("Railway IaC authoring", () => {
       defaultMountPath: "/var/lib/postgresql/data",
       deploy: { multiRegionConfig: { "eu-west1": { numReplicas: 1 } } },
     });
+    expect(postgres("db", { volume: { sizeMB: 50000, region: "eu-west1" } }).volume).toEqual({
+      sizeMB: 50000,
+      region: "eu-west1",
+    });
+    expect(postgres("db", { volume: { backupSchedules: ["DAILY", "WEEKLY"] } }).volume).toEqual({
+      backupSchedules: ["DAILY", "WEEKLY"],
+    });
+    expect(db.volumeAttachments).toBeUndefined();
+  });
+
+  it("redis() names the image and mount path of the Redis template", () => {
+    // The stock image reads its data at /data. /bitnami is where the Bitnami
+    // image keeps it, and that image is no longer the default.
+    expect(redis("cache")).toMatchObject({
+      engine: "redis",
+      image: "redis:8.2",
+      source: { type: "image", image: "redis:8.2" },
+      output: "REDIS_URL",
+      defaultMountPath: "/data",
+    });
   });
 
   it("turns volume mounts into attachments", () => {
@@ -249,6 +318,20 @@ describe("Railway IaC authoring", () => {
       name: "uploads",
       config: { region: "sjc" },
     });
+  });
+
+  it("carries a bucket's CORS and expiry rules through to its config", () => {
+    const config: BucketConfig = {
+      region: "iad",
+      corsRules: [
+        { origins: ["https://app.example.com"], methods: ["GET", "PUT"], maxAgeSeconds: 3600 },
+      ],
+      expiryRules: [{ prefix: "tmp/", days: 7 }],
+    };
+    expect(bucket("uploads", config).config).toEqual(config);
+    // An empty list is stated, and removes the rules; a list left out is not there at all.
+    expect(bucket("uploads", { corsRules: [] }).config).toEqual({ corsRules: [] });
+    expect(bucket("uploads", { region: "iad" }).config).not.toHaveProperty("expiryRules");
   });
 
   it("carries the tracing block through to the service node", () => {

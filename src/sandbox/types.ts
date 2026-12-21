@@ -12,6 +12,8 @@ export type SandboxNetworkIsolation =
   RailwaySandboxFieldsFragment["networkIsolation"];
 export type SandboxDomain = RailwaySandboxFieldsFragment["domains"][number];
 export type SandboxInfo = RailwaySandboxFieldsFragment;
+/** Why a sandbox failed, e.g. `IMAGE_NOT_FOUND`; `UNKNOWN` for anything else. */
+export type SandboxFailureReason = NonNullable<RailwaySandboxFieldsFragment["failureReason"]>;
 
 /** Final outcome of an exec; identical shape for short and long-running commands. */
 export interface ExecResult {
@@ -97,7 +99,16 @@ export interface SandboxCreationOptions {
    * plan's default. `0` (or any value <= 0) means never idle out; only some plans
    * allow it, and create fails with the allowed range otherwise.
    */
+  destroyAfterIdleMinutes?: number;
+  /** @deprecated Use `destroyAfterIdleMinutes`. Passing both is rejected. */
   idleTimeoutMinutes?: number;
+  /**
+   * Minutes without activity before the sandbox sleeps. Omit to never sleep. Must be
+   * less than a finite `destroyAfterIdleMinutes`. A sleeping sandbox wakes on its next
+   * exec, SSH session, or HTTP request; its disk survives, running processes and memory
+   * do not.
+   */
+  sleepAfterIdleMinutes?: number;
   /** vCPU and memory. Forks and checkpoint restores take their own value, not the source's. */
   resources?: SandboxResources;
   networkIsolation?: SandboxNetworkIsolation;
@@ -116,6 +127,12 @@ export interface SandboxCreationOptions {
   env?: Record<string, string>;
 }
 
+/** Username and password for pulling a private image. */
+export interface RegistryCredentials {
+  username: string;
+  password: string;
+}
+
 export interface CreateOptions
   extends RailwayClientConfig,
     SandboxCreationOptions {
@@ -124,7 +141,19 @@ export interface CreateOptions
    * project token's environment; required with a bearer (account/workspace) token.
    */
   environmentId?: string;
+  /**
+   * Boot from an image in an external registry (e.g. `python:3.12-slim`)
+   * instead of Railway's sandbox base image. The image's `ENV` and `WORKDIR`
+   * apply, and forks and checkpoints keep them. Cannot be combined with a
+   * template, checkpoint, or fork. Images on Railway's own registry are refused.
+   */
+  image?: string;
+  /** Credentials to pull a private `image`. Pro plan only; requires `image`. */
+  registryCredentials?: RegistryCredentials;
 }
+
+/** Options for creating from a checkpoint or template: `image` names another boot source. */
+export type CreateFromSourceOptions = Omit<CreateOptions, "image" | "registryCredentials">;
 
 export type ForkOptions = SandboxCreationOptions;
 
@@ -191,7 +220,8 @@ export interface ExecOptions {
    */
   maxOutputBytes?: number;
   /**
-   * Working directory for the command (the sandbox default is `/`).
+   * Working directory for the command. Defaults to the image's `WORKDIR` for a
+   * sandbox booted from an `image` (and its forks and checkpoints), else `/`.
    * The exec fails if the directory does not exist.
    * Fresh execs only — rejected on reattach (`exec({ sessionName })`).
    */

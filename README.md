@@ -42,13 +42,14 @@ await sandbox.destroy();
 
 Sandboxes come from static factory methods:
 
-- `Sandbox.create(options?)`: provision a new sandbox.
+- `Sandbox.create(options?)`: provision a new sandbox, or boot one from a container image (see [Container images](#container-images)).
 - `Sandbox.create(template, options?)`: provision from a template (see [Templates](#templates)).
 - `Sandbox.create(source, options?)`: fork a running sandbox (see [Forking](#forking)).
 - `Sandbox.connect(id, options?)`: reattach to an existing sandbox by id.
 - `Sandbox.list(options?)`: list sandboxes in the environment.
 
-`create` resolves once the sandbox is `RUNNING`, so it is ready to `exec` against.
+`create` resolves once the sandbox is `RUNNING` (or `SLEEPING`), so it is ready to `exec`
+against.
 
 ## Running commands
 
@@ -75,6 +76,11 @@ const result = await sandbox.exec("pnpm test", {
 ```
 
 Both options apply to fresh execs only — reattaching by `sessionName` rejects them.
+`cwd` defaults to the image's `WORKDIR` for a sandbox booted from an `image`, else `/`.
+
+Commands run under bash when the image has it, else `sh`. It is not a login shell:
+`~/.profile` is read (skipped if it has a syntax error), so a tool an installer put on
+`PATH` there is found, but `/etc/profile`, `/etc/profile.d` and `~/.bash_profile` are not.
 
 Every exec runs over a WebSocket bridge to the sandbox, with separated
 stdout/stderr and a real exit code. Short commands resolve when they exit;
@@ -292,9 +298,9 @@ const fork = await base.fork();
 await fork.exec("npm test"); // sees the installed deps, isolated from base
 ```
 
-`Sandbox.create(source)` is the same operation in static form. Pass `idleTimeoutMinutes` or
-`resources` to override the fork's own settings; neither is copied from the source. The
-source must be `RUNNING`.
+`Sandbox.create(source)` is the same operation in static form. Pass `sleepAfterIdleMinutes`,
+`destroyAfterIdleMinutes` or `resources` to set the fork's own; none is copied from the
+source. The source must be `RUNNING` or `SLEEPING`; a sleeping source is woken first.
 
 ## CPU and memory
 
@@ -331,6 +337,47 @@ const fork = await sandbox.fork(); // same region as `sandbox`
 
 Region identifiers are strings validated by Railway, so the SDK does not keep a fixed
 region enum.
+
+## Container images
+
+Pass `image` to boot from an image in an external registry instead of Railway's sandbox
+base image. The image's `ENV` and `WORKDIR` apply, and forks and checkpoints keep them.
+
+```ts
+const sandbox = await Sandbox.create({ image: "python:3.12-slim" });
+await sandbox.exec("python --version");
+console.log(sandbox.image); // "python:3.12-slim"
+```
+
+A private image takes `registryCredentials` (Pro plan only):
+
+```ts
+const sandbox = await Sandbox.create({
+  image: "ghcr.io/acme/tools:1.4",
+  registryCredentials: { username: "bot", password: process.env.GHCR_TOKEN! },
+});
+```
+
+`image` cannot be combined with a template, checkpoint or fork, and images on Railway's
+own registry are refused. If the image cannot be pulled, `create` rejects with
+`SandboxFailedError`, whose `reason` says why:
+
+```ts
+try {
+  await Sandbox.create({ image: "ghcr.io/acme/private:1" });
+} catch (error) {
+  if (error instanceof SandboxFailedError && error.reason === "IMAGE_UNAUTHORIZED") {
+    // ask for registry credentials
+  }
+}
+```
+
+Reasons: `IMAGE_NOT_FOUND`, `IMAGE_UNAUTHORIZED`, `IMAGE_FORBIDDEN`, `IMAGE_UNSUPPORTED`,
+`IMAGE_TOO_LARGE`, `IMAGE_INVALID`, `IMAGE_BAD_IMAGE`, or `UNKNOWN`. Registries such as
+Docker Hub and GHCR report a repository that doesn't exist as `IMAGE_UNAUTHORIZED`, since it
+could be private; a missing tag on a real repository is `IMAGE_NOT_FOUND`. A sandbox also
+exposes `sandbox.failureReason`. Images without bash (alpine) work; images with no
+`/bin/sh` (distroless, scratch) cannot run commands.
 
 ## Network isolation
 
@@ -378,16 +425,35 @@ Call `heartbeat()` before the sandbox's idle timeout expires to reset its idle c
 await sandbox.heartbeat(); // returns this sandbox and refreshes its metadata
 ```
 
-Schedule heartbeats at an interval shorter than `idleTimeoutMinutes` while your
+Schedule heartbeats at an interval shorter than `destroyAfterIdleMinutes` while your
 application needs the sandbox. This does not change its configured timeout or
 revive a sandbox that has already been destroyed.
 
-To keep a sandbox until you destroy it, create it with `idleTimeoutMinutes: 0`. Only some
-plans allow this; on others, `create` fails with the allowed range.
+To keep a sandbox until you destroy it, create it with `destroyAfterIdleMinutes: 0`. Only
+some plans allow this; on others, `create` fails with the allowed range.
 
 ```ts
-const sandbox = await Sandbox.create({ idleTimeoutMinutes: 0 });
+const sandbox = await Sandbox.create({ destroyAfterIdleMinutes: 0 });
 ```
+
+`idleTimeoutMinutes` is a deprecated alias for `destroyAfterIdleMinutes`.
+
+## Sleeping when idle
+
+Pass `sleepAfterIdleMinutes` to power an idle sandbox off instead of keeping it running.
+It must be less than a finite `destroyAfterIdleMinutes`; omit it to never sleep.
+
+```ts
+const sandbox = await Sandbox.create({ sleepAfterIdleMinutes: 5, destroyAfterIdleMinutes: 60 });
+// after 5 idle minutes
+await sandbox.refresh();
+sandbox.sleeping; // true
+await sandbox.exec("ls"); // wakes it
+```
+
+A sleeping sandbox wakes on its next exec, SSH session, or HTTP request. Its disk
+survives; running processes and memory do not. The destroy countdown keeps running while
+it sleeps, and `heartbeat()` resets only that countdown.
 
 ## Reconnecting and listing
 
@@ -415,8 +481,12 @@ command ran in (for example `bash -lc 'node server.js'`).
 
 `connect` throws `SandboxNotFoundError` if the sandbox does not exist in the
 environment. `sandbox.refresh()` re-reads the sandbox to update `status` and the other
-fields in place. `status` is one of `CREATING`, `RUNNING`, `DESTROYING`, `DESTROYED`,
-`FAILED`.
+fields in place. `status` is one of `CREATING`, `RUNNING`, `SLEEPING`, `DESTROYING`,
+`DESTROYED`, `FAILED`.
+
+A `SLEEPING` sandbox is powered off but usable: its next exec, SSH session, or HTTP
+request wakes it with its disk intact; running processes and memory are gone.
+`sandbox.sleeping` is shorthand for `status === "SLEEPING"`.
 
 ## Automatic cleanup
 
@@ -522,7 +592,9 @@ The DSL in brief:
 - Sources: `github(repo)`, `image(ref)`, `template(name)`, `empty()`.
 - Variables: literals, typed references to another resource (`db.env.DATABASE_URL`),
   shared variables (`ctx.shared.NAME`), and `preserve()` to keep a value Railway already
-  holds.
+  holds. References also work inside strings:
+  `` `http://${api.env.RAILWAY_PRIVATE_DOMAIN}:8080` `` becomes
+  `http://${{api.RAILWAY_PRIVATE_DOMAIN}}:8080`.
 - Per-environment logic via the context: `ctx.isEnvironment("production")`,
   `ctx.environment`.
 
@@ -564,7 +636,7 @@ const sandbox = await Sandbox.create({
   token: process.env.MY_TOKEN,
   environmentId: process.env.MY_ENV_ID,
   endpoint: "https://backboard.railway.com/graphql/v2",
-  idleTimeoutMinutes: 30,
+  destroyAfterIdleMinutes: 30,
 });
 ```
 

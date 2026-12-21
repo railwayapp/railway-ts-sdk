@@ -21,6 +21,29 @@ export async function requestGraphQL<TResult, TVariables>(
   variables: TVariables,
   signal?: AbortSignal,
 ): Promise<TResult> {
+  return (await sendGraphQL(config, document, variables, signal, false)).data;
+}
+
+/**
+ * Like requestGraphQL, but an error with a path fails only the top-level field
+ * it names: it comes back in `fieldErrors` under that field's alias instead of
+ * throwing.
+ */
+export async function requestGraphQLFields<TResult, TVariables>(
+  config: NormalizedRailwayClientConfig,
+  document: TypedDocumentNode<TResult, TVariables>,
+  variables: TVariables,
+): Promise<{ data: TResult; fieldErrors: Map<string, RailwayGraphQLError> }> {
+  return sendGraphQL(config, document, variables, undefined, true);
+}
+
+async function sendGraphQL<TResult, TVariables>(
+  config: NormalizedRailwayClientConfig,
+  document: TypedDocumentNode<TResult, TVariables>,
+  variables: TVariables,
+  signal: AbortSignal | undefined,
+  byField: boolean,
+): Promise<{ data: TResult; fieldErrors: Map<string, RailwayGraphQLError> }> {
   signal?.throwIfAborted();
   const operation = operationName(document as DocumentNode);
   const start = Date.now();
@@ -54,13 +77,31 @@ export async function requestGraphQL<TResult, TVariables>(
     });
   }
 
-  if (!response.ok || errors.length > 0) {
+  const fieldErrors = new Map<string, RailwayGraphQLError>();
+  if (byField && response.ok && body?.data) {
+    for (const error of errors) {
+      const field = error.path?.[0];
+      if (typeof field !== "string") continue;
+      fieldErrors.set(
+        field,
+        new RailwayGraphQLError({
+          message: error.message,
+          status: response.status,
+          errors: [error],
+          responseBody: body,
+        }),
+      );
+    }
+  }
+  const unscoped = errors.filter(e => !fieldErrors.has(String(e.path?.[0])));
+
+  if (!response.ok || unscoped.length > 0) {
     config.log(
-      `← ${operation} failed http=${response.status} errors=${errors.length} in ${elapsed}ms`,
+      `← ${operation} failed http=${response.status} errors=${unscoped.length} in ${elapsed}ms`,
     );
     throw new RailwayGraphQLError({
       message:
-        errors[0]?.message ??
+        unscoped[0]?.message ??
         `Railway GraphQL request failed with HTTP ${response.status}.`,
       status: response.status,
       errors,
@@ -78,7 +119,7 @@ export async function requestGraphQL<TResult, TVariables>(
   }
 
   config.log(`← ${operation} ok in ${elapsed}ms`);
-  return body.data;
+  return { data: body.data, fieldErrors };
 }
 
 function operationName(document: DocumentNode): string {

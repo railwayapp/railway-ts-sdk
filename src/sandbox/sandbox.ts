@@ -14,6 +14,7 @@ import type { SandboxFiles } from "./files.js";
 import type {
   CheckpointOptions,
   ConnectOptions,
+  CreateFromSourceOptions,
   CreateOptions,
   ExecHttpOptions,
   ExecHttpResult,
@@ -25,6 +26,7 @@ import type {
   ListOptions,
   SandboxCheckpointInfo,
   SandboxDomain,
+  SandboxFailureReason,
   SandboxInfo,
   SandboxNetworkIsolation,
   SandboxSessionInfo,
@@ -56,6 +58,14 @@ export class Sandbox implements AsyncDisposable {
     return this.#info.status;
   }
 
+  /**
+   * Whether the sandbox was asleep when last read. A sleeping sandbox is usable: its next
+   * exec, SSH session, or HTTP request wakes it.
+   */
+  get sleeping(): boolean {
+    return this.#info.status === "SLEEPING";
+  }
+
   /** Network access mode: `ISOLATED` (NAT egress only) or `PRIVATE` (joins the environment private network). */
   get networkIsolation(): SandboxNetworkIsolation {
     return this.#info.networkIsolation;
@@ -74,12 +84,36 @@ export class Sandbox implements AsyncDisposable {
     return this.#info.region;
   }
 
+  /** Minutes without activity before the sandbox is destroyed. `0` never idles out; null once destroyed or when it can't be read. */
+  get destroyAfterIdleMinutes(): number | null {
+    return this.#info.destroyAfterIdleMinutes ?? null;
+  }
+
+  /** @deprecated Use `destroyAfterIdleMinutes`. */
   get idleTimeoutMinutes(): number | null {
-    return this.#info.idleTimeoutMinutes ?? null;
+    return this.destroyAfterIdleMinutes;
+  }
+
+  /** Minutes without activity before the sandbox sleeps; null when it never sleeps. */
+  get sleepAfterIdleMinutes(): number | null {
+    return this.#info.sleepAfterIdleMinutes ?? null;
   }
 
   get createdAt(): string {
     return this.#info.createdAt;
+  }
+
+  /**
+   * The external registry image this sandbox booted from, as given at create
+   * (lowercased). Null for the base image, templates, checkpoints, and forks.
+   */
+  get image(): string | null {
+    return this.#info.image ?? null;
+  }
+
+  /** Why the sandbox failed (e.g. `IMAGE_NOT_FOUND`); null unless it failed. */
+  get failureReason(): SandboxFailureReason | null {
+    return this.#info.failureReason ?? null;
   }
 
   /** Return a new immutable sandbox template. */
@@ -88,10 +122,10 @@ export class Sandbox implements AsyncDisposable {
   }
 
   /** Boot from a saved checkpoint (one captured with `checkpoint`). */
-  static create(checkpointName: string, options?: CreateOptions): Promise<Sandbox>;
+  static create(checkpointName: string, options?: CreateFromSourceOptions): Promise<Sandbox>;
   static create(
     template: SandboxTemplate,
-    options?: CreateOptions,
+    options?: CreateFromSourceOptions,
   ): Promise<Sandbox>;
   static create(source: Sandbox, options?: ForkOptions): Promise<Sandbox>;
   static create(options?: CreateOptions): Promise<Sandbox>;
@@ -99,6 +133,14 @@ export class Sandbox implements AsyncDisposable {
     sourceOrOptions: string | SandboxTemplate | Sandbox | CreateOptions = {},
     maybeOptions: CreateOptions = {},
   ): Promise<Sandbox> {
+    if (
+      !isCreateOptions(sourceOrOptions) &&
+      (maybeOptions.image !== undefined || maybeOptions.registryCredentials !== undefined)
+    ) {
+      throw new TypeError(
+        "`image` boots a new sandbox; it cannot be combined with a checkpoint, template, or fork source.",
+      );
+    }
     if (typeof sourceOrOptions === "string") {
       const name = sourceOrOptions.trim();
       if (name === "") {
@@ -276,4 +318,10 @@ export class Sandbox implements AsyncDisposable {
   toJSON(): SandboxInfo {
     return { ...this.#info };
   }
+}
+
+function isCreateOptions(
+  value: string | SandboxTemplate | Sandbox | CreateOptions,
+): value is CreateOptions {
+  return typeof value !== "string" && !(value instanceof Sandbox) && !isSandboxTemplate(value);
 }
