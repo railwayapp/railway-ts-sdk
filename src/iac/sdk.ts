@@ -77,6 +77,13 @@ export function createRailwayContext(input: RailwayContextInput = {}): RailwayCo
 
 export type RegionConfig = number | { count?: number; replicas?: number; stacker?: string | null };
 
+export interface VolumeMountInput {
+  /** Volume this service attaches at the mount path. */
+  volume: VolumeNode;
+  /** Backup schedules the attachment stores, overriding the volume's own default. */
+  backupSchedules?: VolumeMount["backupSchedules"];
+}
+
 export interface IntentServiceConfig {
   source?: SourceConfig | Omit<SourceConfig, "type">;
   root?: string;
@@ -99,7 +106,7 @@ export interface IntentServiceConfig {
   tcpProxies?: string[];
   env?: Record<string, string | VariableConfig | VariableValue>;
   variables?: Record<string, string | VariableConfig | VariableValue>;
-  volumeMounts?: Record<string, VolumeMount | null | VolumeNode>;
+  volumeMounts?: Record<string, VolumeMount | null | VolumeNode | VolumeMountInput>;
   configFile?: string;
   parentServiceId?: string;
   groupId?: string;
@@ -536,18 +543,44 @@ function normalizeVolumeMounts(volumeMounts: ServiceConfigInput["volumeMounts"])
   const rawMounts: ServiceNode["volumeMounts"] = {};
   const attachments: NonNullable<ServiceNode["volumeAttachments"]> = {};
   for (const [key, value] of Object.entries(volumeMounts)) {
-    if (value && typeof value === "object" && "type" in value && value.type === "volume") {
-      attachments[value.name] = {
-        volume: value.address,
-        mountPath: key,
-        ...(value.backupSchedules ? { backupSchedules: value.backupSchedules } : {}),
-        ...(value.config ? { volumeConfig: value.config } : {}),
-      };
+    const attachment = toVolumeAttachment(key, value);
+    if (attachment) {
+      attachments[attachment.name] = attachment.entry;
       continue;
     }
     rawMounts[key] = value as VolumeMount | null;
   }
-  return pruneEmpty({ volumeMounts: rawMounts, volumeAttachments: attachments }) ?? {};
+  const result: Pick<ServiceNode, "volumeMounts" | "volumeAttachments"> = {};
+  if (Object.keys(rawMounts).length > 0) result.volumeMounts = rawMounts;
+  if (Object.keys(attachments).length > 0) result.volumeAttachments = attachments;
+  return result;
+}
+
+// A volumeMounts entry can be the VolumeNode itself, or a wrap that sets per-attachment
+// backupSchedules; the wrap's schedules win over the volume's own default.
+function toVolumeAttachment(mountPath: string, value: unknown): { name: string; entry: NonNullable<ServiceNode["volumeAttachments"]>[string] } | null {
+  if (!value || typeof value !== "object") return null;
+  if ("type" in value && (value as VolumeNode).type === "volume") {
+    const node = value as VolumeNode;
+    return { name: node.name, entry: buildVolumeAttachment(mountPath, node, node.backupSchedules) };
+  }
+  if ("volume" in value) {
+    const wrap = value as VolumeMountInput;
+    const node = wrap.volume;
+    if (node && typeof node === "object" && "type" in node && node.type === "volume") {
+      return { name: node.name, entry: buildVolumeAttachment(mountPath, node, wrap.backupSchedules ?? node.backupSchedules) };
+    }
+  }
+  return null;
+}
+
+function buildVolumeAttachment(mountPath: string, node: VolumeNode, backupSchedules: VolumeMount["backupSchedules"] | undefined): NonNullable<ServiceNode["volumeAttachments"]>[string] {
+  return {
+    volume: node.address,
+    mountPath,
+    ...(backupSchedules ? { backupSchedules } : {}),
+    ...(node.config ? { volumeConfig: node.config } : {}),
+  };
 }
 
 function pruneEmpty<T>(value: T): T | undefined {
