@@ -30,6 +30,7 @@ import {
   type RailwayGraph,
 } from "../src/iac/index.js";
 import type { BucketConfig } from "../src/iac/schema.js";
+import type { VolumeNode } from "../src/iac/graph.js";
 
 // The `railway/iac` module is a thin authoring layer: it builds the plain
 // ProjectDefinition object the CLI evaluates (`railway config plan/apply`
@@ -303,6 +304,33 @@ describe("Railway IaC authoring", () => {
       name: "uploads",
       config: { region: "sjc" },
     });
+  });
+
+  it("accepts a volumeMounts entry that sets backupSchedules on the attachment", () => {
+    const data = volume("web-data", { region: "us-west2", sizeMB: 1024 });
+    const node = service("web", {
+      volumeMounts: { "/data": { volume: data, backupSchedules: ["MONTHLY"] } },
+    });
+
+    expect(node.volumeAttachments).toEqual({
+      "web-data": {
+        volume: "volume.web-data",
+        mountPath: "/data",
+        backupSchedules: ["MONTHLY"],
+        volumeConfig: { region: "us-west2", sizeMB: 1024 },
+      },
+    });
+    expect(node.volumeMounts).toBeUndefined();
+  });
+
+  it("lets a volumeMounts entry override backupSchedules the volume() declared", () => {
+    const data: VolumeNode = { ...volume("web-data", {}), backupSchedules: ["DAILY"] };
+    const node = service("web", {
+      volumeMounts: { "/data": { volume: data, backupSchedules: ["WEEKLY", "MONTHLY"] } },
+    });
+
+    expect(node.volumeAttachments?.["web-data"]?.backupSchedules).toEqual(["WEEKLY", "MONTHLY"]);
+    expect(node.volumeMounts).toBeUndefined();
   });
 
   it("carries a bucket's CORS and expiry rules through to its config", () => {
