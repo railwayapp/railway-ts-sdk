@@ -91,6 +91,41 @@ async function acceptStat(socket: MockFilesSocket, size: number) {
   socket.serverReply("stat_result", request.id!, fileEntry(size));
 }
 
+/** Builds a binary protocol frame, optionally with a wrong declared length. */
+function rawBinaryFrame(
+  reqId: number,
+  frameType: number,
+  payload: Uint8Array,
+  declaredLength = payload.length,
+): ArrayBuffer {
+  const frame = new Uint8Array(12 + payload.length);
+  const view = new DataView(frame.buffer);
+  view.setUint16(0, reqId);
+  view.setUint16(2, frameType);
+  view.setUint32(8, declaredLength);
+  frame.set(payload, 12);
+  return frame.buffer;
+}
+
+/** Waits briefly for a promise to reject without leaving a 30s timer running. */
+async function rejectionWithin(
+  promise: Promise<unknown>,
+  ms = 250,
+): Promise<unknown> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const outcome = await Promise.race([
+    promise.then(
+      () => "resolved",
+      error => error,
+    ),
+    new Promise(resolve => {
+      timer = setTimeout(() => resolve("pending"), ms);
+    }),
+  ]);
+  clearTimeout(timer);
+  return outcome;
+}
+
 describe("deriveFilesWsEndpoint", () => {
   it("swaps the exec bridge path for the files one", () => {
     expect(deriveFilesWsEndpoint("wss://ssh.railway.com:2226/ws/exec")).toBe(
@@ -324,22 +359,143 @@ describe("files.read", () => {
     expect((await reader.read()).done).toBe(true);
   });
 
-  it("clamps a binary frame to its declared payload length", async () => {
+  it("preserves binary content split across arbitrary frame boundaries", async () => {
+    const data = new Uint8Array(70 * 1024 + 17);
+    for (let i = 0; i < data.length; i++) data[i] = (i * 37 + 11) & 0xff;
+
     const { sandbox, ws } = await filesSandbox();
-    const promise = sandbox.files.read("/weird", { format: "bytes" });
+    const promise = sandbox.files.read("/binary.bin", { format: "bytes" });
     const socket = await ws.nextSocket();
     await socket.nextRequest();
 
-    // Header declares 3 payload bytes but the frame carries 6: only 3 count.
-    const frame = new Uint8Array(12 + 6);
-    const view = new DataView(frame.buffer);
-    view.setUint16(0, 1); // request id
-    view.setUint16(2, FRAME_READ_END);
-    view.setUint32(8, 3); // declared payload length
-    frame.set([10, 11, 12, 99, 99, 99], 12);
-    socket.serverRaw(frame.buffer);
+    const boundaries = [0, 1, 14, 4096, 16384, 65535, data.length];
+    for (let i = 0; i < boundaries.length - 1; i++) {
+      const start = boundaries[i]!;
+      const end = boundaries[i + 1]!;
+      const last = i === boundaries.length - 2;
+      socket.serverBinary(
+        1,
+        last ? FRAME_READ_END : FRAME_READ_CHUNK,
+        i,
+        data.subarray(start, end),
+      );
+    }
 
-    await expect(promise).resolves.toEqual(new Uint8Array([10, 11, 12]));
+    const result = (await promise) as Uint8Array;
+    expect(result.length).toBe(data.length);
+    expect(Buffer.from(result).equals(Buffer.from(data))).toBe(true);
+  });
+
+  it("rejects a final frame whose payload is shorter than its declared length", async () => {
+    const { sandbox, ws } = await filesSandbox();
+    const promise = sandbox.files.read("/truncated.bin", { format: "bytes" });
+    const socket = await ws.nextSocket();
+    await socket.nextRequest();
+
+    // Declares 5 payload bytes but only 2 arrive, as a final read frame.
+    socket.serverRaw(rawBinaryFrame(1, FRAME_READ_END, enc("ab"), 5));
+
+    const error = await rejectionWithin(promise);
+    expect(error).toBeInstanceOf(RailwayConnectionError);
+    expect((error as Error).message).toContain("payload length does not match");
+    expect(socket.readyState).toBe(3);
+  });
+
+  it("rejects a frame that carries more bytes than its header declares", async () => {
+    const { sandbox, ws } = await filesSandbox();
+    const promise = sandbox.files.read("/extra.bin", { format: "bytes" });
+    const socket = await ws.nextSocket();
+    await socket.nextRequest();
+
+    // Header declares 3 payload bytes but the frame carries 6.
+    socket.serverRaw(rawBinaryFrame(1, FRAME_READ_END, enc("abcdef"), 3));
+
+    const error = await rejectionWithin(promise);
+    expect(error).toBeInstanceOf(RailwayConnectionError);
+    expect((error as Error).message).toContain("payload length does not match");
+    expect(socket.readyState).toBe(3);
+  });
+
+  it("rejects a truncated binary protocol header promptly", async () => {
+    const { sandbox, ws } = await filesSandbox();
+    const promise = sandbox.files.read("/short-header.bin", { format: "bytes" });
+    const socket = await ws.nextSocket();
+    await socket.nextRequest();
+
+    socket.serverRaw(new Uint8Array([0, 1, 0]).buffer);
+
+    const error = await rejectionWithin(promise);
+    expect(error).toBeInstanceOf(RailwayConnectionError);
+    expect((error as Error).message).toContain("truncated header");
+    expect(socket.readyState).toBe(3);
+    expect(ws.sockets).toHaveLength(1);
+  });
+
+  it("rejects an unexpected binary frame type on a read", async () => {
+    const { sandbox, ws } = await filesSandbox();
+    const promise = sandbox.files.read("/wrong-type.bin", { format: "bytes" });
+    const socket = await ws.nextSocket();
+    await socket.nextRequest();
+
+    // 0x03 is a write-chunk frame, not a read content frame.
+    socket.serverBinary(1, FRAME_WRITE_CHUNK, 0, enc("bad"));
+
+    const error = await rejectionWithin(promise);
+    expect(error).toBeInstanceOf(RailwayConnectionError);
+    expect((error as Error).message).toContain("unexpected frame type");
+    expect(socket.readyState).toBe(3);
+  });
+
+  it("rejects a read that returns more bytes than its requested range", async () => {
+    const { sandbox, ws } = await filesSandbox();
+    const promise = sandbox.files.read("/range.bin", {
+      format: "bytes",
+      offset: 0,
+      length: 4,
+    });
+    const socket = await ws.nextSocket();
+    await socket.nextRequest();
+
+    socket.serverBinary(1, FRAME_READ_END, 0, enc("0123456789"));
+
+    const error = await rejectionWithin(promise);
+    expect(error).toBeInstanceOf(RailwayConnectionError);
+    expect((error as Error).message).toContain("more bytes than requested");
+    expect(socket.readyState).toBe(3);
+  });
+
+  it("errors a stream instead of closing cleanly on a malformed final frame", async () => {
+    const { sandbox, ws } = await filesSandbox();
+    const stream = await sandbox.files.read("/stream-truncated.bin", {
+      format: "stream",
+    });
+    const socket = await ws.nextSocket();
+    await socket.nextRequest();
+    socket.serverBinary(1, FRAME_READ_CHUNK, 0, enc("ab"));
+    socket.serverRaw(rawBinaryFrame(1, FRAME_READ_END, enc("cd"), 5));
+
+    const reader = stream.getReader();
+    await expect(reader.read()).resolves.toEqual({ done: false, value: enc("ab") });
+    await expect(reader.read()).rejects.toBeInstanceOf(RailwayConnectionError);
+    expect(socket.readyState).toBe(3);
+  });
+
+  it("opens a fresh session after a malformed frame instead of reusing it", async () => {
+    const { sandbox, ws } = await filesSandbox(2);
+    const first = sandbox.files.read("/bad.bin", { format: "bytes" });
+    const socket = await ws.nextSocket();
+    await socket.nextRequest();
+    socket.serverRaw(rawBinaryFrame(1, FRAME_READ_END, enc("ab"), 5));
+    await expect(first).rejects.toBeInstanceOf(RailwayConnectionError);
+    expect(socket.readyState).toBe(3);
+    expect(ws.sockets).toHaveLength(1);
+
+    const second = sandbox.files.read("/good.txt");
+    const fresh = await ws.nextSocket();
+    expect(fresh).not.toBe(socket);
+    await fresh.nextRequest();
+    fresh.serverBinary(1, FRAME_READ_END, 0, enc("ok"));
+    await expect(second).resolves.toBe("ok");
   });
 
   it("rejects with a connection error when the server never replies", async () => {
@@ -508,6 +664,44 @@ describe("files.write", () => {
       { frameType: FRAME_WRITE_CHUNK, seq: 1, bytes: 64 * 1024 },
       { frameType: FRAME_WRITE_END, seq: 2, bytes: 2 * 1024 },
     ]);
+    await expect(promise).resolves.toBeUndefined();
+  });
+
+  it("preserves uploaded binary bytes across arbitrary source chunk boundaries", async () => {
+    const data = new Uint8Array(150 * 1024 + 23);
+    for (let i = 0; i < data.length; i++) data[i] = (i * 29 + 7) & 0xff;
+    const boundaries = [0, 1, 70000, 131072, 131073, data.length];
+    const chunkSizes = boundaries
+      .slice(1)
+      .map((end, i) => end! - boundaries[i]!);
+    // Each source chunk is split into 64KB bridge frames independently.
+    const expectedFrames = chunkSizes.reduce(
+      (sum, size) => sum + Math.ceil(size / (64 * 1024)),
+      0,
+    );
+
+    async function* chunks() {
+      for (let i = 0; i < boundaries.length - 1; i++) {
+        yield data.subarray(boundaries[i]!, boundaries[i + 1]!);
+      }
+    }
+
+    const { sandbox, ws } = await filesSandbox();
+    const promise = sandbox.files.write("/chunked.bin", chunks());
+    const socket = await ws.nextSocket();
+    const request = await acceptWrite(socket, expectedFrames);
+    expect(request.data).toEqual({ path: "/chunked.bin", mode: 0, size: 0 });
+
+    const sent = socket.sentBinary;
+    expect(sent.map(f => f.seq)).toEqual(
+      Array.from({ length: expectedFrames }, (_, i) => i),
+    );
+    expect(sent.at(-1)?.frameType).toBe(FRAME_WRITE_END);
+    expect(sent.slice(0, -1).every(f => f.frameType === FRAME_WRITE_CHUNK)).toBe(true);
+
+    const uploaded = Buffer.concat(sent.map(f => Buffer.from(f.payload)));
+    expect(uploaded.length).toBe(data.length);
+    expect(uploaded.equals(Buffer.from(data))).toBe(true);
     await expect(promise).resolves.toBeUndefined();
   });
 
@@ -818,6 +1012,52 @@ describe("files.write", () => {
     expect(error).toBeInstanceOf(SandboxFilesError);
     expect((error as Error).message).toContain("ok before write_ready");
     expect(socket.sentBinary).toHaveLength(0);
+  });
+
+  it("rejects a write acked before its final end frame was sent", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    async function* chunks() {
+      yield enc("first");
+      yield enc("second");
+      await gate;
+      yield enc("third");
+    }
+
+    const { sandbox, ws } = await filesSandbox();
+    const promise = sandbox.files.write("/premature.txt", chunks());
+    const socket = await ws.nextSocket();
+    const request = await socket.nextRequest();
+    socket.serverReply("write_ready", request.id!);
+    await until(() => socket.sentBinary.length === 1, "first chunk sent");
+
+    // The server acknowledges while the source still has unsent chunks.
+    socket.serverReply("ok", request.id!);
+
+    const error = await rejectionWithin(promise, 1000);
+    expect(error).toBeInstanceOf(SandboxFilesError);
+    expect((error as Error).message).toContain("ok before write end");
+    expect(socket.sentBinary.some(f => f.frameType === FRAME_WRITE_END)).toBe(false);
+    expect(socket.readyState).toBe(3);
+    release();
+    await tick();
+  });
+
+  it("does not retry a replayable write after a malformed binary frame", async () => {
+    const { sandbox, ws } = await filesSandbox(1);
+    const promise = sandbox.files.write("/bad.txt", "data");
+    const socket = await ws.nextSocket();
+    const request = await socket.nextRequest();
+    socket.serverReply("write_ready", request.id!);
+    socket.serverRaw(new Uint8Array([0, 1, 0]).buffer);
+
+    const error = await rejectionWithin(promise);
+    expect(error).toBeInstanceOf(RailwayConnectionError);
+    expect((error as Error).message).toContain("truncated header");
+    expect(socket.readyState).toBe(3);
+    expect(ws.sockets).toHaveLength(1);
   });
 
   it("rejects when write_start fails", async () => {

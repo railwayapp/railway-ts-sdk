@@ -1,5 +1,6 @@
 import { RailwayConnectionError } from "../core/errors.js";
 import {
+  FilesProtocolError,
   FilesRemoteError,
   type FilesWsConnection,
 } from "../core/files-ws-client.js";
@@ -49,6 +50,7 @@ export function isNotFound(message: string): boolean {
  * way.
  */
 function isTransientTransfer(error: unknown): boolean {
+  if (error instanceof FilesProtocolError) return false;
   return (
     error instanceof RailwayConnectionError ||
     (error instanceof FilesRemoteError && /connection lost/i.test(error.message))
@@ -197,6 +199,11 @@ async function pullSegments(args: {
     const started = Date.now();
     let received = 0;
     await connection.read({ path, offset: range.position, length }, bytes => {
+      if (received + bytes.length > length) {
+        throw new FilesProtocolError({
+          message: `tcp-proxy files read returned more bytes than requested (${length}).`,
+        });
+      }
       received += bytes.length;
       range.position += bytes.length;
       onChunk(bytes);

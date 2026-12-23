@@ -14,6 +14,7 @@ import type { RailwayWsSocket } from "./ws-socket.js";
  * payload length u32) followed by the payload.
  */
 const BINARY_HEADER_BYTES = 12;
+const FRAME_READ_CHUNK = 0x01;
 const FRAME_READ_END = 0x02;
 const FRAME_WRITE_CHUNK = 0x03;
 const FRAME_WRITE_END = 0x04;
@@ -60,6 +61,13 @@ export class FilesRemoteError extends Error {
     if (stage) this.stage = stage;
   }
 }
+
+/**
+ * A malformed `/ws/files` frame or reply. This is a connection-level protocol
+ * violation, not a transient transport failure, so callers must not retry it
+ * or return partial content as a successful transfer.
+ */
+export class FilesProtocolError extends RailwayConnectionError {}
 
 export interface FilesWsConnection {
   /** Whether the socket is still open and usable for another operation. */
@@ -145,6 +153,12 @@ export function connectFilesWs(args: {
       } catch {
         // ignore
       }
+    };
+
+    const failProtocol = (message: string) => {
+      const error = new FilesProtocolError({ message });
+      failAll(error);
+      closeSocket();
     };
 
     /**
@@ -238,6 +252,12 @@ export function connectFilesWs(args: {
               rejectRead(new FilesRemoteError(errorMessage(replyData)));
             },
             onBinary: (frameType, payload) => {
+              if (frameType !== FRAME_READ_CHUNK && frameType !== FRAME_READ_END) {
+                failProtocol(
+                  `tcp-proxy files read received unexpected frame type ${frameType}.`,
+                );
+                return;
+              }
               arm();
               try {
                 if (payload.length > 0) onChunk(payload);
@@ -296,6 +316,7 @@ export function connectFilesWs(args: {
         });
 
         let awaitingReady = true;
+        let endSent = false;
         const { id, arm, disarm } = register({
           onReply: (replyType, replyData) => {
             if (replyType === "error") {
@@ -325,8 +346,21 @@ export function connectFilesWs(args: {
                   "protocol error: ok before write_ready",
                   "start",
                 );
+                closeSocket();
                 ready.reject(error);
                 settle.reject(error);
+                return;
+              }
+              if (!endSent) {
+                // The server acked before the client sent the final end frame;
+                // the file may be incomplete even though the reply says ok.
+                closeSocket();
+                settle.reject(
+                  new FilesRemoteError(
+                    "protocol error: ok before write end",
+                    "stream",
+                  ),
+                );
                 return;
               }
               settle.resolve();
@@ -354,6 +388,7 @@ export function connectFilesWs(args: {
               payload,
             ),
           );
+          if (last) endSent = true;
         };
 
         // Keep the server's per-chunk idle timer fresh while the source is
@@ -465,17 +500,23 @@ export function connectFilesWs(args: {
     }
 
     function handleBinaryFrame(buffer: ArrayBuffer): void {
-      if (buffer.byteLength < BINARY_HEADER_BYTES) return;
+      if (buffer.byteLength < BINARY_HEADER_BYTES) {
+        failProtocol("tcp-proxy files frame has a truncated header.");
+        return;
+      }
       const view = new DataView(buffer);
       const reqId = view.getUint16(0);
       const frameType = view.getUint16(2);
       const payloadLen = view.getUint32(8);
       const available = buffer.byteLength - BINARY_HEADER_BYTES;
-      const payload = new Uint8Array(
-        buffer,
-        BINARY_HEADER_BYTES,
-        Math.min(payloadLen, available),
-      );
+      if (payloadLen !== available) {
+        failProtocol(
+          `tcp-proxy files frame payload length does not match its header ` +
+            `(declared ${payloadLen} bytes, frame carried ${available}).`,
+        );
+        return;
+      }
+      const payload = new Uint8Array(buffer, BINARY_HEADER_BYTES, payloadLen);
       pending.get(String(reqId))?.onBinary?.(frameType, payload);
     }
   });
