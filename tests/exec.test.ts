@@ -904,6 +904,23 @@ describe("exec", () => {
     );
   });
 
+  it("explains an oversized exec message without implying the sandbox was destroyed", async () => {
+    const { handle, socket } = await execSocket("emit lots of output");
+
+    socket.serverStdout("partial\n");
+    await tick();
+    socket.serverClose(1009, "message too big");
+
+    await expect(handle).rejects.toMatchObject({
+      name: "ExecInterruptedError",
+      closeCode: 1009,
+      stdout: "partial\n",
+      message: expect.stringMatching(
+        /message size limit.*outcome is unknown.*sandbox may still be running/i,
+      ),
+    });
+  });
+
   it("carries the close code and any partial output on an interrupted exec", async () => {
     const { handle, socket } = await execSocket("long-running");
 

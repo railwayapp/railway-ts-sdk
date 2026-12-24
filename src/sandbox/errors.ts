@@ -19,7 +19,10 @@ export class ExecInterruptedError extends RailwayConnectionError {
         (args.closeCode === undefined
           ? `(${args.reason || "invalid exec protocol"}). `
           : `(code ${args.closeCode}${args.reason ? `: ${args.reason}` : ""}). `) +
-        `The command's outcome is unknown; the sandbox may have been destroyed.`,
+        (args.closeCode === 1009
+          ? `The exec output exceeded the WebSocket message size limit; ` +
+            `the command's outcome is unknown, and the sandbox may still be running.`
+          : `The command's outcome is unknown; the sandbox may have been destroyed.`),
       ...(args.closeCode === undefined ? {} : { closeCode: args.closeCode }),
       cause: args.cause,
     });
