@@ -260,6 +260,43 @@ describe("files.read", () => {
     expect(socket.readyState).toBe(3);
   });
 
+  it("does not pool an unfinished read when the consumer cancels between chunks", async () => {
+    const { sandbox, ws } = await filesSandbox(2);
+    const stream = await sandbox.files.read("/big.bin", { format: "stream" });
+    const reader = stream.getReader();
+    const first = await ws.nextSocket();
+    await first.nextRequest();
+    first.serverBinary(1, FRAME_READ_CHUNK, 0, enc("prefix"));
+    expect((await reader.read()).value).toEqual(enc("prefix"));
+
+    // No more frames arrive to trigger cleanup on the cancelled stream.
+    await reader.cancel();
+    expect(first.readyState).toBe(3);
+
+    const next = sandbox.files.read("/other.txt");
+    const second = await ws.nextSocket();
+    expect(await second.nextRequest()).toMatchObject({
+      type: "read",
+      data: { path: "/other.txt" },
+    });
+    second.serverBinary(1, FRAME_READ_END, 0, enc("ok"));
+    await expect(next).resolves.toBe("ok");
+  });
+
+  it("closes the pending stat when cancelling a tail read", async () => {
+    const { sandbox, ws } = await filesSandbox();
+    const stream = await sandbox.files.read("/log.txt", {
+      format: "stream",
+      fromEnd: true,
+      length: 100,
+    });
+    const socket = await ws.nextSocket();
+    expect(await socket.nextRequest()).toMatchObject({ type: "stat" });
+
+    await stream.cancel();
+    expect(socket.readyState).toBe(3);
+  });
+
   it("surfaces stream errors through the stream", async () => {
     const { sandbox, ws } = await filesSandbox();
     const stream = await sandbox.files.read("/missing", { format: "stream" });

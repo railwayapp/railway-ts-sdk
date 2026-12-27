@@ -395,15 +395,19 @@ export class SandboxFiles {
   #lease(entry: PooledFilesConnection): FilesWsConnection {
     let released = false;
     let failed = false;
+    let inFlight = 0;
     const guard = <A extends unknown[], R>(
       operation: (...args: A) => Promise<R>,
     ): ((...args: A) => Promise<R>) => {
       return async (...args) => {
+        inFlight++;
         try {
           return await operation(...args);
         } catch (error) {
           failed = true;
           throw error;
+        } finally {
+          inFlight--;
         }
       };
     };
@@ -415,7 +419,9 @@ export class SandboxFiles {
       close: () => {
         if (released) return;
         released = true;
-        if (failed) {
+        // Cancelling a stream releases its lease before the pending stat or
+        // read settles. A late frame must not close the next caller's socket.
+        if (failed || inFlight > 0) {
           entry.connection.close();
           return;
         }
