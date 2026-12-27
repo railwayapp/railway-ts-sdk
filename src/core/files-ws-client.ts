@@ -139,7 +139,13 @@ export function connectFilesWs(args: {
     };
 
     const closeSocket = () => {
+      if (closed) return;
       closed = true;
+      // The peer can delay the close handshake. Settle pending operations
+      // and disarm their inactivity timers as soon as we close locally.
+      if (pending.size) {
+        failAll(new RailwayConnectionError({ message: "tcp-proxy files WebSocket closed locally." }));
+      }
       try {
         socket.close(1000, "");
       } catch {
@@ -408,6 +414,7 @@ export function connectFilesWs(args: {
     };
 
     socket.onmessage = event => {
+      if (closed) return;
       const { data } = event;
       if (data instanceof ArrayBuffer) {
         handleBinaryFrame(data);

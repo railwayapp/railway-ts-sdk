@@ -38,6 +38,7 @@ export interface MockFilesSocket {
   protocols: string[];
   /** 1 = OPEN, 3 = CLOSED (subset of the WebSocket readyState constants). */
   readyState: number;
+  close(code?: number, reason?: string): void;
   /** Settable by tests to simulate send-buffer congestion. */
   bufferedAmount: number;
   /** JSON request frames the client sent. */

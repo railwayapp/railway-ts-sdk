@@ -419,8 +419,8 @@ export class SandboxFiles {
       close: () => {
         if (released) return;
         released = true;
-        // Cancelling a stream releases its lease before the pending stat or
-        // read settles. A late frame must not close the next caller's socket.
+        // The server handles one request at a time. Cancelling a stream can
+        // release its lease while a stat or read is still in flight.
         if (failed || inFlight > 0) {
           entry.connection.close();
           return;

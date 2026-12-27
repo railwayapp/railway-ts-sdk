@@ -190,7 +190,8 @@ async function pullSegments(args: {
 }): Promise<void> {
   const { connection, path, range, isAborted, onChunk } = args;
   let segmentBytes = READ_SEGMENT_INITIAL_BYTES;
-  while (range.position < range.end) {
+  // Cancellation can happen before a capacity waiter exists to wake up.
+  while (range.position < range.end && !isAborted()) {
     await args.waitForCapacity?.();
     if (isAborted()) return;
     const length = Math.min(segmentBytes, range.end - range.position);

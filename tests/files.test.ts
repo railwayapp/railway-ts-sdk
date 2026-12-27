@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { deriveFilesWsEndpoint } from "../src/core/config.js";
+import { deriveFilesWsEndpoint, normalizeRailwayClientConfig } from "../src/core/config.js";
+import { connectFilesWs } from "../src/core/files-ws-client.js";
+import { startPull } from "../src/sandbox/files-transfer.js";
 import { RailwayConnectionError, RailwayRateLimitError } from "../src/core/errors.js";
 import { sandboxShellCommand } from "../src/sandbox/shell.js";
 import {
@@ -283,8 +285,68 @@ describe("files.read", () => {
     await expect(next).resolves.toBe("ok");
   });
 
-  it("closes the pending stat when cancelling a tail read", async () => {
+  it("reuses the idle socket when cancelling between completed segments", async () => {
     const { sandbox, ws } = await filesSandbox();
+    const stream = await sandbox.files.read("/big.bin", { format: "stream" });
+    const socket = await ws.nextSocket();
+    await socket.nextRequest();
+    socket.serverBinary(1, FRAME_READ_END, 0, new Uint8Array(SEGMENT));
+    await tick(); // The full segment is queued, so the next read waits for capacity.
+
+    await stream.cancel();
+    expect(socket.readyState).toBe(1);
+    const next = sandbox.files.read("/other.txt");
+    const request = await socket.nextRequest();
+    expect(request.data).toMatchObject({ path: "/other.txt" });
+    socket.serverBinary(Number(request.id), FRAME_READ_END, 0, enc("ok"));
+    await expect(next).resolves.toBe("ok");
+  });
+
+  it("does not start a new capacity wait after cancellation at a segment boundary", async () => {
+    const waitForCapacity = vi.fn(async () => {});
+    const pull = startPull({
+      path: "/big.bin",
+      options: {},
+      log: vi.fn(),
+      waitForCapacity,
+      connect: async () => ({
+        isOpen: () => true,
+        call: vi.fn(),
+        write: vi.fn(),
+        close: vi.fn(),
+        read: async (_data, onChunk) => onChunk(new Uint8Array(SEGMENT)),
+      }),
+      // Cancellation can wake an existing waiter, but not one installed later.
+      onChunk: () => pull.abort(),
+    });
+
+    await pull.done;
+    expect(waitForCapacity).toHaveBeenCalledTimes(1);
+  });
+
+  it("settles a read and ignores late frames before the close handshake completes", async () => {
+    const ws = createFilesWsMock();
+    const connecting = connectFilesWs({
+      config: normalizeRailwayClientConfig({ ...auth, webSocketImpl: ws.webSocketImpl }),
+      endpoint: "wss://example.test/ws/files",
+      jwt: "jwt",
+    });
+    const socket = await ws.nextSocket();
+    const connection = await connecting;
+    // Keep the mock open to simulate a peer that delays its close response.
+    vi.spyOn(socket, "close").mockImplementation(() => {});
+    const onChunk = vi.fn();
+    const read = connection.read({ path: "/big.bin" }, onChunk);
+    await socket.nextRequest();
+    connection.close();
+    socket.serverBinary(1, FRAME_READ_END, 0, enc("late"));
+
+    await expect(read).rejects.toBeInstanceOf(RailwayConnectionError);
+    expect(onChunk).not.toHaveBeenCalled();
+  });
+
+  it("closes the pending stat when cancelling a tail read", async () => {
+    const { sandbox, ws } = await filesSandbox(2);
     const stream = await sandbox.files.read("/log.txt", {
       format: "stream",
       fromEnd: true,
@@ -295,6 +357,12 @@ describe("files.read", () => {
 
     await stream.cancel();
     expect(socket.readyState).toBe(3);
+
+    const next = sandbox.files.read("/other.txt");
+    const second = await ws.nextSocket();
+    expect(await second.nextRequest()).toMatchObject({ type: "read" });
+    second.serverBinary(1, FRAME_READ_END, 0, enc("ok"));
+    await expect(next).resolves.toBe("ok");
   });
 
   it("surfaces stream errors through the stream", async () => {
