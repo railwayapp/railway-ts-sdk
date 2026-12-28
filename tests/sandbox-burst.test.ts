@@ -5,6 +5,7 @@ import {
   RailwayGraphQLError,
   Sandbox,
   SandboxFailedError,
+  type CreateOptions,
   type SandboxInfo,
 } from "../src/index.js";
 import { createGraphQLWsMock } from "./graphql-ws-mock.js";
@@ -181,20 +182,26 @@ async function createBurst(n: number, readyAfterMs: (index: number) => number) {
   return { sandboxes, backboard };
 }
 
-async function settleCreates(backboard: ReturnType<typeof fakeBackboard>, n: number) {
+async function settleEach(backboard: ReturnType<typeof fakeBackboard>, creates: CreateOptions[]) {
   const results = Promise.allSettled(
-    Array.from({ length: n }, () =>
+    creates.map(options =>
       Sandbox.create({
         token: "token_123",
         environmentId: ENVIRONMENT_ID,
         fetch: backboard.fetch,
         webSocketImpl: backboard.webSocketImpl,
+        ...options,
       }),
     ),
   );
   await vi.advanceTimersByTimeAsync(10_000);
   backboard.stop();
-  return (await results).map(r =>
+  return results;
+}
+
+async function settleCreates(backboard: ReturnType<typeof fakeBackboard>, n: number) {
+  const results = await settleEach(backboard, Array.from({ length: n }, () => ({})));
+  return results.map(r =>
     r.status === "fulfilled" ? r.value.status : (r.reason as Error).constructor,
   );
 }
@@ -226,6 +233,21 @@ describe("Sandbox.create at once", () => {
     expect(await settleCreates(backboard, 2)).toEqual(["RUNNING", SandboxFailedError]);
     // The creates, then at most a poll and a wake a second and one upgrade.
     expect(backboard.busiestWindow()).toBeLessThanOrEqual(2 + 21);
+  });
+
+  it("names each failed create's own image", async () => {
+    // Failing in different polls, so the last one fails after the others have settled.
+    const backboard = fakeBackboard(i => 1_000 + i * 2_000, { destroyed: new Set([0, 1, 2]) });
+    const results = await settleEach(backboard, [
+      { image: "python:3.12-slim" },
+      {},
+      { image: "ghcr.io/acme/tools:1.4" },
+    ]);
+
+    const errors = results.map(r => (r.status === "rejected" ? r.reason : undefined));
+    expect(errors).toEqual(Array(3).fill(expect.any(SandboxFailedError)));
+    expect(errors.map(e => e.image)).toEqual(["python:3.12-slim", undefined, "ghcr.io/acme/tools:1.4"]);
+    expect(backboard.sockets).toHaveLength(1);
   });
 
   it("fails only the create whose lookup errors", async () => {

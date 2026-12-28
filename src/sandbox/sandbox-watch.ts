@@ -23,6 +23,8 @@ export interface RunningWatchOptions {
 
 interface Waiter {
   startedAt: number;
+  /** Kept per create, not per watch: it carries that create's image and logger. */
+  settle: RunningWatchOptions["settle"];
   resolve(info: SandboxInfo): void;
   reject(error: unknown): void;
 }
@@ -41,11 +43,11 @@ export function waitForRunning(
     watch = new EnvironmentWatch(options, () => watches.delete(key));
     watches.set(key, watch);
   }
-  return watch.add(id);
+  return watch.add(id, options.settle);
 }
 
 class EnvironmentWatch {
-  readonly #options: RunningWatchOptions;
+  readonly #options: Omit<RunningWatchOptions, "settle">;
   readonly #onIdle: () => void;
   readonly #waiters = new Map<string, Waiter>();
   readonly #subscription: GraphQLSubscription | undefined;
@@ -53,7 +55,7 @@ class EnvironmentWatch {
   #pending = false;
   #wake: (() => void) | undefined;
 
-  constructor(options: RunningWatchOptions, onIdle: () => void) {
+  constructor(options: Omit<RunningWatchOptions, "settle">, onIdle: () => void) {
     this.#options = options;
     this.#onIdle = onIdle;
     this.#delay = options.delays.initialMs;
@@ -73,10 +75,10 @@ class EnvironmentWatch {
     void this.#run();
   }
 
-  add(id: string): Promise<SandboxInfo> {
+  add(id: string, settle: Waiter["settle"]): Promise<SandboxInfo> {
     this.#delay = this.#options.delays.initialMs;
     return new Promise((resolve, reject) => {
-      this.#waiters.set(id, { startedAt: Date.now(), resolve, reject });
+      this.#waiters.set(id, { startedAt: Date.now(), settle, resolve, reject });
     });
   }
 
@@ -108,7 +110,7 @@ class EnvironmentWatch {
       try {
         const info = infos.get(id) ?? null;
         if (info instanceof Error) throw info;
-        const ready = this.#options.settle(info, id, waiter.startedAt);
+        const ready = waiter.settle(info, id, waiter.startedAt);
         if (ready) this.#finish(id, w => w.resolve(ready));
       } catch (error) {
         this.#finish(id, w => w.reject(error));
